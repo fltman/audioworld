@@ -260,6 +260,50 @@ export function actor(page) {
 
 // --- Capture and encoding -------------------------------------------------------------------
 
+/**
+ * Init script that records what the page plays through WebAudio (the playtest, the client's
+ * engine): every node connected to a context's destination is also connected to a
+ * MediaStreamDestination feeding a MediaRecorder. `window.__awStopAudio()` stops it and returns
+ * [{ startedAt (epoch ms), b64 (webm/opus) }], one per AudioContext.
+ */
+export const AUDIO_TAP = `(() => {
+  const taps = new Map();
+  const list = [];
+  const connect = AudioNode.prototype.connect;
+  AudioNode.prototype.connect = function (dest, ...rest) {
+    const r = connect.call(this, dest, ...rest);
+    if (dest instanceof AudioDestinationNode) {
+      const ctx = this.context;
+      let tap = taps.get(ctx);
+      if (!tap) {
+        const msd = ctx.createMediaStreamDestination();
+        const rec = new MediaRecorder(msd.stream, { mimeType: 'audio/webm;codecs=opus', audioBitsPerSecond: 192000 });
+        tap = { msd, rec, chunks: [], startedAt: null };
+        rec.ondataavailable = (e) => { if (e.data.size) tap.chunks.push(e.data); };
+        rec.onstart = () => { tap.startedAt = Date.now(); };
+        rec.start(250);
+        taps.set(ctx, tap);
+        list.push(tap);
+      }
+      connect.call(this, tap.msd);
+    }
+    return r;
+  };
+  window.__awStopAudio = async () => {
+    const out = [];
+    for (const t of list) {
+      if (t.rec.state !== 'inactive') {
+        await new Promise((res) => { t.rec.onstop = res; t.rec.stop(); });
+      }
+      const buf = new Uint8Array(await new Blob(t.chunks, { type: 'audio/webm' }).arrayBuffer());
+      let bin = '';
+      for (let i = 0; i < buf.length; i += 0x8000) bin += String.fromCharCode(...buf.subarray(i, i + 0x8000));
+      out.push({ startedAt: t.startedAt, b64: btoa(bin) });
+    }
+    return out;
+  };
+})();`;
+
 /** Record a page with CDP screencast frames (only sent when the picture changes). */
 export async function startCapture(context, page, dir) {
   rmSync(dir, { recursive: true, force: true });
@@ -293,7 +337,7 @@ export async function startCapture(context, page, dir) {
 }
 
 /** Turn captured frames + a voice-over into one scene clip (H.264 + AAC, 30 fps). */
-export function encodeScene({ frames, t0, t1 }, vo, out, workDir) {
+export function encodeScene({ frames, t0, t1 }, vo, out, workDir, sound = null) {
   if (frames.length === 0) throw new Error('no frames captured');
   const total = t1 - t0;
   const list = [];
@@ -309,12 +353,28 @@ export function encodeScene({ frames, t0, t1 }, vo, out, workDir) {
   const delay = Math.round(LEAD * 1000);
   if (vo) args.push('-i', vo.file);
   else args.push('-f', 'lavfi', '-i', 'anullsrc=r=48000:cl=stereo');
+  const T = total.toFixed(3);
+  const voChain = vo
+    ? `[1:a]aresample=48000,aformat=channel_layouts=stereo,adelay=${delay}|${delay},apad,atrim=0:${T}`
+    : `[1:a]atrim=0:${T}`;
+  let audio = `${voChain}[a]`;
+  if (sound) {
+    // What the page played, placed on the clip's clock, ducked under the voice-over and faded
+    // out at the end of the scene.
+    args.push('-i', sound.file);
+    const lead = Math.max(0, sound.offset);
+    const skip = Math.max(0, -sound.offset);
+    const ms = Math.round(lead * 1000);
+    audio =
+      `${voChain},asplit=2[vo][key];` +
+      `[2:a]aresample=48000,aformat=channel_layouts=stereo,atrim=start=${skip.toFixed(3)},asetpts=PTS-STARTPTS,` +
+      `volume=${sound.db ?? 0}dB,adelay=${ms}|${ms},apad,atrim=0:${T}[fx];` +
+      `[fx][key]sidechaincompress=threshold=0.02:ratio=6:attack=30:release=600:makeup=1[duck];` +
+      `[vo][duck]amix=inputs=2:duration=first:normalize=0,afade=t=out:st=${Math.max(0, total - 1.4).toFixed(3)}:d=1.4[a]`;
+  }
   args.push(
     '-filter_complex',
-    `[0:v]scale=${W}:${H}:flags=lanczos,fps=30,format=yuv420p[v];` +
-      (vo
-        ? `[1:a]aresample=48000,aformat=channel_layouts=stereo,adelay=${delay}|${delay},apad,atrim=0:${total.toFixed(3)}[a]`
-        : `[1:a]atrim=0:${total.toFixed(3)}[a]`),
+    `[0:v]scale=${W}:${H}:flags=lanczos,fps=30,format=yuv420p[v];` + audio,
     '-map', '[v]', '-map', '[a]',
     '-t', total.toFixed(3),
     '-c:v', 'libx264', '-preset', 'slow', '-crf', '20', '-tune', 'stillimage', '-r', '30',

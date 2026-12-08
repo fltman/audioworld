@@ -21,7 +21,7 @@ import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { LEAD, OVERLAY, SCALE, TAIL, VIEWPORT, actor, captions, concatClips, duration, encodeScene, startCapture, voiceOver, webVersion } from './lib.mjs';
+import { AUDIO_TAP, LEAD, OVERLAY, SCALE, TAIL, VIEWPORT, actor, captions, concatClips, duration, encodeScene, startCapture, voiceOver, webVersion } from './lib.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const ADMIN = process.env.ADMIN_URL ?? 'http://localhost:5175';
@@ -113,6 +113,7 @@ async function recordScene(browser, token, scene, index) {
 
   const context = await browser.newContext({ viewport: VIEWPORT, deviceScaleFactor: SCALE, locale: 'sv-SE' });
   await context.addInitScript(OVERLAY);
+  if (scene.sound) await context.addInitScript(AUDIO_TAP);
   const page = await context.newPage();
   await cacheAiCalls(page);
   if (scene.card) {
@@ -149,19 +150,32 @@ async function recordScene(browser, token, scene, index) {
     await context.close();
     throw new Error(`${tag}: ${e.message}`);
   }
-  const end = LEAD + vo.duration + TAIL;
+  // `hold`: extra seconds after the voice-over, e.g. to let the playtest sound be heard alone.
+  const end = LEAD + vo.duration + TAIL + (scene.hold ?? 0);
   if (elapsed() < end) await new Promise((r) => setTimeout(r, (end - elapsed()) * 1000));
+  // `sound`: mix in what the page played (the playtest, the listener app) under the voice.
+  let sound = null;
+  if (scene.sound) {
+    const taps = await page.evaluate(() => window.__awStopAudio?.() ?? []);
+    const tap = taps.filter((t) => t.startedAt && t.b64).sort((x, y) => y.b64.length - x.b64.length)[0];
+    if (tap) {
+      const file = join(OUT, 'frames', tag, 'page-audio.webm');
+      writeFileSync(file, Buffer.from(tap.b64, 'base64'));
+      sound = { file, offset: tap.startedAt / 1000 - cap.t0, db: scene.sound.db ?? 0 };
+      console.log(`  page audio ${(tap.b64.length * 0.75 / 1024).toFixed(0)} KB from ${sound.offset.toFixed(1)} s`);
+    } else console.log('  page audio: nothing played');
+  }
   const captured = await cap.stop();
   await context.close();
   const clip = join(OUT, 'clips', `${tag}.mp4`);
-  const len = encodeScene(captured, vo, clip, join(OUT, 'frames', tag));
+  const len = encodeScene(captured, vo, clip, join(OUT, 'frames', tag), sound);
   writeFileSync(join(OUT, 'clips', `${tag}.json`), JSON.stringify({ id: scene.id, chapter: scene.chapter, length: len, vo: { lines: vo.lines } }));
   console.log(`  clip ${len.toFixed(1)} s (voice ${vo.duration.toFixed(1)} s, ${captured.frames.length} frames)`);
 }
 
 if (!joinOnly) {
   const token = await login();
-  const browser = await chromium.launch();
+  const browser = await chromium.launch({ args: ['--autoplay-policy=no-user-gesture-required'] });
   try {
     for (const [i, scene] of SCENES.entries()) {
       if (wanted.length && !wanted.includes(scene.id)) continue;

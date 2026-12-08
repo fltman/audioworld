@@ -451,7 +451,11 @@ export const SCENES = [
     id: 'playtest',
     chapter: 'Provlyssna',
     course: FULL,
-    vo: `Med Playtest provlyssnar du direkt i webbläsaren. {play}Klicka på Playtest och ta på dig hörlurarna. {drag}Dra lyssnaren dit du vill börja, här till Gaffelgränd, {walk}och klicka på kartan för att gå. Vi går in i Gaffelgränd. {zone}När vi kliver in i zonen hörs bröderna på Terra Nova klart, med krogens klang och sorl. {list}Panelen visar vilka ljud som hörs, varifrån och hur långt bort. {stop}Stop avslutar.`,
+    vo: `Med Playtest provlyssnar du direkt i webbläsaren. {play}Klicka på Playtest och ta på dig hörlurarna. {drag}Dra lyssnaren dit du vill börja, här till Gaffelgränd, {walk}och klicka på kartan för att gå. {zone}Utanför zonen hörs krogen dämpad, som genom en vägg. Inne i zonen hörs bröderna på Terra Nova klart, med krogens klang och sorl. {list}Panelen visar vilka ljud som hörs, varifrån och hur långt bort. Lyssna!`,
+    // What the playtest plays is recorded from the page and mixed in under the voice; the
+    // last seconds are the krog alone.
+    sound: { db: 0 },
+    hold: 9,
     async run(a, at) {
       const p = a.page;
       await at('play');
@@ -477,8 +481,6 @@ export const SCENES = [
       await a.sleep(1500);
       await at('list');
       await a.spot('.preview-list', 2400);
-      await at('stop');
-      await a.click(p.getByRole('button', { name: '■ Stop' }));
       void from;
     },
   },
@@ -535,6 +537,8 @@ export const SCENES = [
     id: 'listener',
     chapter: 'Så upplever besökaren rundan',
     client: '/bellman?sim=1',
+    sound: { db: -2 },
+    hold: 4,
     vo: `Så här ser det ut för besökaren. {open}Länken öppnar rundans startsida, med omslaget, beskrivningen, längden {where}och var rundan börjar. {start}Besökaren tar på sig hörlurarna och startar. {map}Kartan visar rutten och var man är, {radar}radarn visar ljuden runt omkring, {arrow}och pilen pekar mot nästa ljud. Resten sköter hörlurarna.`,
     async run(a, at) {
       const p = a.page;

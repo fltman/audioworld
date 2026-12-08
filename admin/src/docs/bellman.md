@@ -29,10 +29,10 @@ Klicka på ett kapitel för att hoppa dit i filmen.
 - [6:17 Dolda ljud och skrämselljud](#t=377)
 - [6:48 Vägval och flaggor](#t=408)
 - [7:31 Provlyssna](#t=451)
-- [8:01 AI-assistenten](#t=481)
-- [8:35 Publicera och dela](#t=515)
-- [9:00 Så upplever besökaren rundan](#t=540)
-- [9:32 Avslutning](#t=572)
+- [8:11 AI-assistenten](#t=491)
+- [8:45 Publicera och dela](#t=525)
+- [9:09 Så upplever besökaren rundan](#t=549)
+- [9:41 Avslutning](#t=581)
 
 ## Stationerna {#stationer}
 
