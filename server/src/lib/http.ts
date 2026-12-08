@@ -22,6 +22,14 @@ export function errorHandler(
     return;
   }
 
+  // Postgres "invalid input syntax" (22P02): in practice a malformed id in the URL
+  // (/api/courses/foo). That's a missing thing, not a server fault.
+  if ((err as { code?: unknown })?.code === '22P02') {
+    const uuid = /uuid/i.test(String((err as { message?: unknown }).message ?? ''));
+    res.status(uuid ? 404 : 400).json({ success: false, error: uuid ? 'Not found' : 'Invalid input' });
+    return;
+  }
+
   const status =
     typeof (err as { status?: unknown })?.status === 'number'
       ? (err as { status: number }).status

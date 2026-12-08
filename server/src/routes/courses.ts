@@ -159,16 +159,17 @@ function parseAnalyticsReport(body: unknown): AnalyticsReport {
       if (secs > 0 && typeof k === 'string' && isCellKey(k)) cells[k] = secs;
     }
   }
-  const reached: string[] = [];
+  // A set: one session reaches a point once, however often the client lists it.
+  const reached = new Set<string>();
   if (Array.isArray(b.reached)) {
     for (const p of b.reached.slice(0, 1000)) {
       // Reject prototype-polluting keys — these become object keys in the aggregate.
       if (typeof p === 'string' && p.length > 0 && p.length <= 64 && !DANGEROUS_KEYS.has(p)) {
-        reached.push(p);
+        reached.add(p);
       }
     }
   }
-  return { cells, reached };
+  return { cells, reached: [...reached] };
 }
 
 // Lightweight in-memory rate limit for the public analytics POST (single instance).

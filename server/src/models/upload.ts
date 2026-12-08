@@ -216,10 +216,11 @@ export async function replaceClipUrl(from: string, to: string, ownerId: string |
  *  own walks — someone else's walk may still play it. */
 export async function isClipReferenced(url: string): Promise<boolean> {
   const { rows } = await pool.query<{ used: boolean }>(
-    `SELECT EXISTS (SELECT 1 FROM audio_points WHERE audio_url = $1 OR config::text LIKE $2)
-         OR EXISTS (SELECT 1 FROM courses WHERE zones::text LIKE $2 OR published::text LIKE $2)
-         OR EXISTS (SELECT 1 FROM characters WHERE idle_sound_url = $1) AS used`,
-    [url, `%${url.replace(/[\\%_]/g, '\\$&')}"%`]
+    // `%<url>` also catches an absolute link to the same file (https://<site>/uploads/…).
+    `SELECT EXISTS (SELECT 1 FROM audio_points WHERE audio_url LIKE $1 OR config::text LIKE $2)
+         OR EXISTS (SELECT 1 FROM courses WHERE image_url LIKE $1 OR zones::text LIKE $2 OR published::text LIKE $2)
+         OR EXISTS (SELECT 1 FROM characters WHERE idle_sound_url LIKE $1) AS used`,
+    [`%${likeEscape(url)}`, `%${likeEscape(url)}"%`]
   );
   return rows[0].used;
 }
@@ -231,27 +232,33 @@ export async function isClipReferenced(url: string): Promise<boolean> {
  * Idempotent; runs at startup and only looks at ownerless files. Returns how many it claimed.
  */
 export async function backfillOwners(filenames: string[]): Promise<number> {
+  // A one-off migration, not a standing rule: if it ran on every boot, an author could take
+  // over any ownerless file just by referencing it in a walk and waiting for a restart.
+  const done = await pool.query(`SELECT 1 FROM app_migrations WHERE name = 'upload-owners'`);
+  if (done.rowCount) return 0;
   const owners = await ownersOf(filenames);
   let claimed = 0;
   for (const f of filenames) {
     if (owners.get(f)) continue;
     const url = `/uploads/${f}`;
-    const like = `%${url.replace(/[\\%_]/g, '\\$&')}"%`;
+    const like = `%${likeEscape(url)}"%`;
+    const col = `%${likeEscape(url)}`;
     const { rows } = await pool.query<{ owner_id: string }>(
       `SELECT DISTINCT c.owner_id FROM audio_points p JOIN courses c ON c.id = p.course_id
-         WHERE c.owner_id IS NOT NULL AND (p.audio_url = $1 OR p.config::text LIKE $2)
+         WHERE c.owner_id IS NOT NULL AND (p.audio_url LIKE $2 OR p.config::text LIKE $1)
        UNION
        SELECT owner_id FROM courses
-         WHERE owner_id IS NOT NULL AND (image_url = $1 OR zones::text LIKE $2 OR published::text LIKE $2)
+         WHERE owner_id IS NOT NULL AND (image_url LIKE $2 OR zones::text LIKE $1 OR published::text LIKE $1)
        UNION
-       SELECT owner_id FROM characters WHERE owner_id IS NOT NULL AND idle_sound_url = $1`,
-      [url, like]
+       SELECT owner_id FROM characters WHERE owner_id IS NOT NULL AND idle_sound_url LIKE $2`,
+      [like, col]
     );
     if (rows.length === 1) {
       await claim(f, rows[0].owner_id);
       claimed++;
     }
   }
+  await pool.query(`INSERT INTO app_migrations (name) VALUES ('upload-owners') ON CONFLICT DO NOTHING`);
   return claimed;
 }
 
@@ -259,7 +266,12 @@ export async function backfillOwners(filenames: string[]): Promise<number> {
 export async function isClipPublished(url: string): Promise<boolean> {
   const { rows } = await pool.query<{ used: boolean }>(
     'SELECT EXISTS (SELECT 1 FROM courses WHERE published::text LIKE $1) AS used',
-    [`%${url.replace(/[\\%_]/g, '\\$&')}"%`]
+    [`%${likeEscape(url)}"%`]
   );
   return rows[0].used;
+}
+
+/** Escape LIKE's wildcards (and the escape char) so a filename matches literally. */
+function likeEscape(s: string): string {
+  return s.replace(/[\\%_]/g, '\\$&');
 }

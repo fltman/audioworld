@@ -11,58 +11,29 @@ export function flightCheck(points: AudioPoint[], zones?: AcousticZone[]): Fligh
     issues.push({ severity: 'warning', message: 'This course has no audio points yet.' });
   }
 
-  // Flag reachability. A point is reachable only if every flag it requires can be
-  // (transitively) raised by a reachable point. Grow the set of settable flags from
-  // the unconditional points outward to a fixpoint; anything still required but never
-  // settable makes its point unreachable — an unwinnable branch or a dead flag.
-  const settable = new Set<string>();
-  let changed = true;
-  while (changed) {
-    changed = false;
-    for (const p of points) {
-      const requires = p.requiresFlags ?? [];
-      if (requires.every((f) => settable.has(f))) {
-        for (const f of p.setsFlags ?? []) {
-          if (!settable.has(f)) {
-            settable.add(f);
-            changed = true;
-          }
-        }
-      }
-    }
-  }
-
-  // Map each flag to its exclusive group (if any) so we can catch a point that
-  // requires two mutually-exclusive flags — a crossroads only ever commits one.
-  const groupOf = new Map<string, string>();
-  for (const p of points) {
-    if (p.flagGroup) for (const f of p.setsFlags ?? []) groupOf.set(f, p.flagGroup);
-  }
+  // Flag reachability, with exclusive groups ("crossroads") modelled the way the listener
+  // app plays them: the first member of a group a listener hears commits, raising its flags
+  // and locking for good every flag its siblings set that it doesn't set itself. So each
+  // group resolves to one member — or none, if the listener never walks past it. Try every
+  // such combination ("world"); a point is reachable if it can trigger in at least one.
+  const { settableAnywhere, reachableAnywhere, exact } = flagWorlds(points);
 
   for (const p of points) {
-    for (const f of p.requiresFlags ?? []) {
-      if (!settable.has(f)) {
-        issues.push({
-          severity: 'error',
-          message: `"${p.name}" requires flag "${f}", which no reachable point sets — it can never trigger.`,
-          pointId: p.id,
-        });
-      }
+    const requires = p.requiresFlags ?? [];
+    const missing = requires.filter((f) => !settableAnywhere.has(f));
+    for (const f of missing) {
+      issues.push({
+        severity: 'error',
+        message: `"${p.name}" requires flag "${f}", which no reachable point sets — it can never trigger.`,
+        pointId: p.id,
+      });
     }
-    // Two required flags from the same exclusive group can never both be raised.
-    const byGroup = new Map<string, string[]>();
-    for (const f of p.requiresFlags ?? []) {
-      const g = groupOf.get(f);
-      if (g) byGroup.set(g, [...(byGroup.get(g) ?? []), f]);
-    }
-    for (const [, flags] of byGroup) {
-      if (flags.length >= 2) {
-        issues.push({
-          severity: 'error',
-          message: `"${p.name}" requires ${flags.map((f) => `"${f}"`).join(' and ')} from the same exclusive group — they can never both be set.`,
-          pointId: p.id,
-        });
-      }
+    if (exact && missing.length === 0 && requires.length > 0 && !reachableAnywhere.has(p.id)) {
+      issues.push({
+        severity: 'error',
+        message: `"${p.name}" requires ${requires.map((f) => `"${f}"`).join(' and ')}, but no single walk can raise them all — an exclusive choice rules one out. It can never trigger.`,
+        pointId: p.id,
+      });
     }
     if (!p.audio?.url?.trim()) {
       issues.push({ severity: 'error', message: `"${p.name}" has no audio URL.`, pointId: p.id });
@@ -110,4 +81,78 @@ export function flightCheck(points: AudioPoint[], zones?: AcousticZone[]): Fligh
   }
 
   return issues;
+}
+
+/** Beyond this many crossroad combinations, skip the exclusive-choice analysis. */
+const MAX_WORLDS = 1024;
+
+/**
+ * Which flags can be raised, and which points can trigger, in at least one way the
+ * exclusive groups can resolve. `exact` is false when there were too many combinations
+ * to try; then groups are ignored (every flag counts as settable, nothing is locked).
+ */
+function flagWorlds(points: AudioPoint[]): {
+  settableAnywhere: Set<string>;
+  reachableAnywhere: Set<string>;
+  exact: boolean;
+} {
+  const groups = new Map<string, AudioPoint[]>();
+  for (const p of points) {
+    if (p.flagGroup && p.setsFlags?.length) groups.set(p.flagGroup, [...(groups.get(p.flagGroup) ?? []), p]);
+  }
+  const names = [...groups.keys()];
+  let count = 1;
+  for (const n of names) count *= groups.get(n)!.length + 1;
+  const exact = count <= MAX_WORLDS;
+
+  const settableAnywhere = new Set<string>();
+  const reachableAnywhere = new Set<string>();
+  const run = (choice: Map<string, AudioPoint | null>) => {
+    const locked = new Set<string>();
+    for (const [g, chosen] of choice) {
+      if (!chosen) continue;
+      const mine = new Set(chosen.setsFlags ?? []);
+      for (const o of groups.get(g)!) {
+        if (o !== chosen) for (const f of o.setsFlags ?? []) if (!mine.has(f)) locked.add(f);
+      }
+    }
+    const settable = new Set<string>();
+    const reachable = new Set<string>();
+    let changed = true;
+    while (changed) {
+      changed = false;
+      for (const p of points) {
+        if (!(p.requiresFlags ?? []).every((f) => settable.has(f))) continue;
+        if (!reachable.has(p.id)) {
+          reachable.add(p.id);
+          changed = true;
+        }
+        // A group member only raises flags if it's the one this world commits to.
+        if (exact && p.flagGroup && groups.has(p.flagGroup) && choice.get(p.flagGroup) !== p) continue;
+        for (const f of p.setsFlags ?? []) {
+          if (!locked.has(f) && !settable.has(f)) {
+            settable.add(f);
+            changed = true;
+          }
+        }
+      }
+    }
+    for (const f of settable) settableAnywhere.add(f);
+    for (const id of reachable) reachableAnywhere.add(id);
+  };
+
+  if (!exact) {
+    run(new Map());
+    return { settableAnywhere, reachableAnywhere, exact };
+  }
+  const choose = (i: number, choice: Map<string, AudioPoint | null>) => {
+    if (i === names.length) return run(choice);
+    for (const option of [null, ...groups.get(names[i])!]) {
+      choice.set(names[i], option);
+      choose(i + 1, choice);
+    }
+    choice.delete(names[i]);
+  };
+  choose(0, new Map());
+  return { settableAnywhere, reachableAnywhere, exact };
 }

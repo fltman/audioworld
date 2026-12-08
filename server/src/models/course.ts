@@ -155,18 +155,23 @@ const isSlugClash = (e: unknown): boolean =>
   (e as { code?: string; constraint?: string })?.code === '23505' &&
   (e as { constraint?: string }).constraint === 'courses_slug_idx';
 
-/** A free short address: `base`, else `base-2`, `base-3`, … (`exceptId`'s own slug doesn't count). */
+/** A free short address: `base`, else `base-2`, `base-3`, … (`exceptId`'s own slug doesn't count).
+ *  A long base is shortened to fit the suffix, so the candidates themselves are looked up
+ *  (a `base-%` pattern would miss the shortened ones and hand out the same slug twice). */
 async function freeSlug(base: string, exceptId: string | null = null): Promise<string> {
-  const { rows } = await pool.query<{ slug: string }>(
-    `SELECT slug FROM courses WHERE (slug = $1 OR slug LIKE $1 || '-%') AND id IS DISTINCT FROM $2`,
-    [base, exceptId]
-  );
-  const taken = new Set(rows.map((r) => r.slug));
-  if (!taken.has(base)) return base;
-  for (let n = 2; ; n++) {
-    const s = `${base.slice(0, MAX_SLUG_LENGTH - 1 - String(n).length).replace(/-+$/, '')}-${n}`;
-    if (!taken.has(s)) return s;
+  const candidate = (n: number) =>
+    n === 1 ? base : `${base.slice(0, MAX_SLUG_LENGTH - 1 - String(n).length).replace(/-+$/, '')}-${n}`;
+  for (let from = 1; from < 10_000; from += 200) {
+    const batch = Array.from({ length: 200 }, (_, i) => candidate(from + i));
+    const { rows } = await pool.query<{ slug: string }>(
+      'SELECT slug FROM courses WHERE slug = ANY($1) AND id IS DISTINCT FROM $2',
+      [batch, exceptId]
+    );
+    const taken = new Set(rows.map((r) => r.slug));
+    const free = batch.find((s) => !taken.has(s));
+    if (free) return free;
   }
+  throw slugTaken(base);
 }
 
 /** Whether another course already uses `slug`. */

@@ -19,7 +19,8 @@ async function get<T>(path: string): Promise<T> {
   // Listening is anonymous, but an author signed in here (scouting) or in the admin on the
   // same site sends their login along, so they can open their own unpublished walk. A stale
   // token is simply ignored by the server.
-  const token = scoutToken ?? localStorage.getItem(ADMIN_TOKEN_KEY);
+  // The admin login first: it's the one that can manage walks (a scout login may be a basic account).
+  const token = localStorage.getItem(ADMIN_TOKEN_KEY) ?? scoutToken;
   const res = await fetch(`${API_URL}${path}`, token ? { headers: { Authorization: `Bearer ${token}` } } : undefined);
   const json = (await res.json()) as ApiResponse<T>;
   if (!json.success || json.data === undefined) {

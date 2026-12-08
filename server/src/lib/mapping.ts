@@ -262,7 +262,7 @@ function configForType(
     case 'static': {
       const config: Record<string, unknown> = {
         center: coord(body.center, 'center'),
-        radius: num(body.radius, 'radius'),
+        radius: pos(body.radius, 'radius'),
       };
       if (body.triggerRadius != null) {
         const triggerRadius = num(body.triggerRadius, 'triggerRadius');
@@ -281,17 +281,17 @@ function configForType(
     case 'static_circling':
       return {
         center: coord(body.center, 'center'),
-        circleRadius: num(body.circleRadius, 'circleRadius'),
-        speed: num(body.speed, 'speed'),
-        radius: num(body.radius, 'radius'),
+        circleRadius: pos(body.circleRadius, 'circleRadius'),
+        speed: nonNeg(body.speed, 'speed'),
+        radius: pos(body.radius, 'radius'),
       };
     case 'path': {
       const path = coordArray(body.path, 'path');
       const config: Record<string, unknown> = {
         path,
         stops: pathStops(body.stops, path.length),
-        radius: num(body.radius, 'radius'),
-        speed: num(body.speed, 'speed'),
+        radius: pos(body.radius, 'radius'),
+        speed: nonNeg(body.speed, 'speed'),
         endBehavior: endBehavior(body.endBehavior),
       };
       addWaitAndWayfinding(config, body);
@@ -300,14 +300,14 @@ function configForType(
     case 'follow_user': {
       const config: Record<string, unknown> = {
         center: coord(body.center, 'center'),
-        initialRadius: num(body.initialRadius, 'initialRadius'),
+        initialRadius: pos(body.initialRadius, 'initialRadius'),
       };
       if (body.mode != null) config.mode = followMode(body.mode);
-      if (body.maxSpeed != null) config.maxSpeed = num(body.maxSpeed, 'maxSpeed');
+      if (body.maxSpeed != null) config.maxSpeed = nonNeg(body.maxSpeed, 'maxSpeed');
       if (body.disengageDistance != null)
-        config.disengageDistance = num(body.disengageDistance, 'disengageDistance');
-      if (body.followRadius != null) config.followRadius = num(body.followRadius, 'followRadius');
-      if (body.followSpeed != null) config.followSpeed = num(body.followSpeed, 'followSpeed');
+        config.disengageDistance = nonNeg(body.disengageDistance, 'disengageDistance');
+      if (body.followRadius != null) config.followRadius = nonNeg(body.followRadius, 'followRadius');
+      if (body.followSpeed != null) config.followSpeed = nonNeg(body.followSpeed, 'followSpeed');
       return config;
     }
     case 'path_triggered': {
@@ -315,8 +315,8 @@ function configForType(
       const config: Record<string, unknown> = {
         path,
         stops: pathStops(body.stops, path.length),
-        triggerRadius: num(body.triggerRadius, 'triggerRadius'),
-        speed: num(body.speed, 'speed'),
+        triggerRadius: pos(body.triggerRadius, 'triggerRadius'),
+        speed: nonNeg(body.speed, 'speed'),
         endBehavior: endBehavior(body.endBehavior),
       };
       addWaitAndWayfinding(config, body);
@@ -389,10 +389,25 @@ function asObject(value: unknown, field: string): Record<string, unknown> {
 }
 
 function num(value: unknown, field: string): number {
-  const n = typeof value === 'string' ? Number(value) : (value as number);
+  // Number('') is 0: an emptied form field must not silently become zero.
+  const n = typeof value === 'string' ? (value.trim() === '' ? NaN : Number(value)) : (value as number);
   if (typeof n !== 'number' || !Number.isFinite(n)) {
     throw new ValidationError(`"${field}" must be a finite number`);
   }
+  return n;
+}
+
+/** A size that must be above zero (a radius of 0 is never audible; a circle of 0 divides by zero). */
+function pos(value: unknown, field: string): number {
+  const n = num(value, field);
+  if (n <= 0) throw new ValidationError(`"${field}" must be greater than 0`);
+  return n;
+}
+
+/** A speed or distance that may be 0 but not negative. */
+function nonNeg(value: unknown, field: string): number {
+  const n = num(value, field);
+  if (n < 0) throw new ValidationError(`"${field}" must be 0 or more`);
   return n;
 }
 

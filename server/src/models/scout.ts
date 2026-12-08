@@ -81,7 +81,10 @@ export async function addWaypoint(
     const waypoints = rows[0].waypoints ?? [];
     if (waypoints.length >= MAX_WAYPOINTS) {
       await client.query('ROLLBACK');
-      return rowToSet(rows[0]);
+      // Say so: returning the unchanged set looked like a success and lost the note.
+      throw Object.assign(new Error(`This scouting set is full (${MAX_WAYPOINTS} notes) — start a new one.`), {
+        status: 409,
+      });
     }
     const wp: ScoutWaypoint = { id: randomUUID(), createdAt: now, ...input };
     waypoints.push(wp);

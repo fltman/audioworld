@@ -134,3 +134,9 @@ CREATE TABLE IF NOT EXISTS usage_counters (
   count    integer NOT NULL DEFAULT 0,
   PRIMARY KEY (user_id, bucket, day)
 );
+
+-- One-off data migrations that must not repeat (e.g. 'upload-owners').
+CREATE TABLE IF NOT EXISTS app_migrations (
+  name    text PRIMARY KEY,
+  ran_at  timestamptz NOT NULL DEFAULT now()
+);
