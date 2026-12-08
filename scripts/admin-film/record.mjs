@@ -6,9 +6,12 @@
  *
  *   npm i --no-save playwright@1.56.1          # once (the browser is Playwright's Chromium)
  *   FILM_EMAIL=… FILM_PASSWORD=… ELEVENLABS_API_KEY=… \
- *     node scripts/admin-film/record.mjs [scene-id …] [--cover path/to/cover.webp] [--join]
+ *     node scripts/admin-film/record.mjs [--film kalmar|bellman] [scene-id …] [--cover path/to/cover.webp] [--join]
  *
- * Needs the dev stack running (npm run dev) with the demo walk imported, and an admin account.
+ * --film picks the film: kalmar (default, scenes.mjs, the Kalmar demo walk, out/) or bellman
+ * (bellman-scenes.mjs, "I Bellmans fotspår", out-bellman/).
+ *
+ * Needs the dev stack running (npm run dev) with the film's walk imported, and an admin account.
  * AI calls the film makes in the narration and guide editors (write, enhance, render) are made
  * for real once and cached in out/api-cache, then replayed with a steady delay so the picture
  * keeps time with the voice. The AI assistant scene runs live.
@@ -19,11 +22,10 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { LEAD, OVERLAY, SCALE, TAIL, VIEWPORT, actor, captions, concatClips, duration, encodeScene, startCapture, voiceOver, webVersion } from './lib.mjs';
-import { SCENES, card } from './scenes.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
-const OUT = join(HERE, 'out');
 const ADMIN = process.env.ADMIN_URL ?? 'http://localhost:5175';
+const CLIENT = process.env.CLIENT_URL ?? 'http://localhost:5174';
 const API = process.env.API_URL ?? 'http://localhost:3001';
 const VOICE = { voiceId: 'aSLKtNoVBZlxQEMsnGL2', model: 'eleven_v4' }; // Lova (Sanna Hartfield)
 /** How long a cached AI reply takes to "arrive" in the film. */
@@ -34,7 +36,15 @@ const flag = (name) => {
   const i = args.indexOf(name);
   return i >= 0 ? args.splice(i, 2)[1] : undefined;
 };
-const coverFile = resolve(flag('--cover') ?? join(HERE, '..', 'kalmar-demo', 'cover.webp'));
+const FILMS = {
+  kalmar: { scenes: './scenes.mjs', out: 'out', name: 'audioworld-admin', cover: join(HERE, '..', 'kalmar-demo', 'cover.webp') },
+  bellman: { scenes: './bellman-scenes.mjs', out: 'out-bellman', name: 'audioworld-bellman', cover: join(HERE, '..', 'bellman', 'cover.webp') },
+};
+const film = FILMS[flag('--film') ?? 'kalmar'];
+if (!film) throw new Error(`unknown film; use one of: ${Object.keys(FILMS).join(', ')}`);
+const { SCENES, card } = await import(film.scenes);
+const OUT = join(HERE, film.out);
+const coverFile = resolve(flag('--cover') ?? film.cover);
 const joinOnly = args.includes('--join');
 const wanted = args.filter((a) => !a.startsWith('--'));
 for (const d of ['clips', 'frames', 'vo', 'api-cache']) mkdirSync(join(OUT, d), { recursive: true });
@@ -111,6 +121,11 @@ async function recordScene(browser, token, scene, index) {
       : null;
     await page.setContent(card({ ...scene.card, image: img }));
     await page.waitForTimeout(400);
+  } else if (scene.client) {
+    // The listener's side: the client app, no login.
+    await page.goto(`${CLIENT}${scene.client}`);
+    await page.waitForLoadState('networkidle').catch(() => {});
+    await page.waitForTimeout(1500);
   } else {
     await openCourse(page, token, scene.course, scene.view);
   }
@@ -171,17 +186,17 @@ for (const [i, scene] of SCENES.entries()) {
   offset += duration(clip);
 }
 if (clips.length) {
-  const film = join(OUT, 'audioworld-admin.mp4');
-  concatClips(clips, film, OUT);
-  writeFileSync(join(OUT, 'audioworld-admin.vtt'), captions(placed));
+  const filmFile = join(OUT, `${film.name}.mp4`);
+  concatClips(clips, filmFile, OUT);
+  writeFileSync(join(OUT, `${film.name}.vtt`), captions(placed));
   const mmss = (s) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
   const chapters = placed.map((p) => ({ start: +p.offset.toFixed(1), title: p.chapter }));
   writeFileSync(join(OUT, 'chapters.json'), JSON.stringify(chapters, null, 1));
   // The copy the admin's help plays: admin/public/docs/film/ (see admin/src/docs/film.md).
   const web = join(OUT, 'web');
   mkdirSync(web, { recursive: true });
-  webVersion(film, join(web, 'audioworld-admin.mp4'), join(web, 'audioworld-admin.jpg'));
-  writeFileSync(join(web, 'audioworld-admin.vtt'), captions(placed));
-  console.log(`\nFilm: ${film} (${mmss(duration(film))}, ${clips.length} scenes); web copy in ${web}`);
+  webVersion(filmFile, join(web, `${film.name}.mp4`), join(web, `${film.name}.jpg`));
+  writeFileSync(join(web, `${film.name}.vtt`), captions(placed));
+  console.log(`\nFilm: ${filmFile} (${mmss(duration(filmFile))}, ${clips.length} scenes); web copy in ${web}`);
   for (const c of chapters) console.log(`  ${mmss(c.start).padStart(5)}  ${c.title}`);
 }

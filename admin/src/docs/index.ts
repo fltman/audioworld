@@ -7,6 +7,7 @@ import { blockText, parseDoc, plainText, type DocBlock } from './parse';
 import komIgang from './kom-igang.md?raw';
 import film from './film.md?raw';
 import demorundan from './demorundan.md?raw';
+import bellman from './bellman.md?raw';
 import koncept from './koncept.md?raw';
 import punkttyper from './punkttyper.md?raw';
 import oversikt from './oversikt.md?raw';
@@ -47,6 +48,7 @@ const SOURCES: { id: string; group: string; md: string }[] = [
   { id: 'kom-igang', group: 'Börja här', md: komIgang },
   { id: 'film', group: 'Börja här', md: film },
   { id: 'demorundan', group: 'Börja här', md: demorundan },
+  { id: 'bellman', group: 'Börja här', md: bellman },
   { id: 'koncept', group: 'Börja här', md: koncept },
   { id: 'punkttyper', group: 'Börja här', md: punkttyper },
   { id: 'oversikt', group: 'Arbetsytan', md: oversikt },

@@ -20,16 +20,16 @@ const AT = {
 // --- Small helpers on top of the actor ------------------------------------------------------
 
 /** The input/select/textarea of the inspector field whose label reads `label`. */
-const field = (page, label, nth = 0) =>
+export const field = (page, label, nth = 0) =>
   page
     .locator('.inspector .label', { hasText: label })
     .nth(nth)
     .locator('xpath=ancestor::*[contains(concat(" ", @class, " "), " form-field ")][1]')
     .locator('input, select, textarea')
     .first();
-const check = (page, label) => page.locator('.inspector label.check', { hasText: label }).first();
-const toolBtn = (page, name) => page.locator('.tool-row button', { hasText: name }).first();
-const editPoint = async (a, name) => {
+export const check = (page, label) => page.locator('.inspector label.check', { hasText: label }).first();
+export const toolBtn = (page, name) => page.locator('.tool-row button', { hasText: name }).first();
+export const editPoint = async (a, name) => {
   const row = a.page.locator('.point-row', { hasText: name }).first();
   await row.evaluate((el) => el.scrollIntoView({ block: 'center', behavior: 'smooth' }));
   await a.sleep(500);
@@ -37,7 +37,7 @@ const editPoint = async (a, name) => {
   await a.sleep(500);
 };
 /** Replace a number field's value by typing. */
-const setNumber = async (a, loc, value) => {
+export const setNumber = async (a, loc, value) => {
   await a.click(loc);
   await a.page.keyboard.press('ControlOrMeta+A');
   await a.page.keyboard.type(String(value), { delay: 60 });

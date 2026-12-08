@@ -177,16 +177,32 @@ node scripts/kalmar-demo/build.mjs kalmar-demo.audioworld scripts/kalmar-demo/co
 
 Then import the file in the admin (⚙️ Settings → **⭱ Import**) and publish it.
 
-### Admin film
+### Demo walk: "I Bellmans fotspår" (Gamla stan, Stockholm)
+
+`scripts/bellman/` builds a walk through Gamla stan in Carl Michael Bellman's footsteps (~2.3 km, ~40 min), from
+Kornhamnstorg along Skeppsbron to the palace and Storkyrkan, past Riddarhustorget and back to Den Gyldene Freden. A
+guide, Elsa, narrates; Bellman, Fredman, Ulla Winblad, corporal Mollberg and the king speak in designed ElevenLabs
+voices, and nine songs are sung with Bellman's own (public-domain) words to new melodies, made with ElevenLabs music
+from a composition plan. The dialogue is invented; places, years and lyrics are real, with sources in each point's
+facts. It has a choice of ways (Ulla or Mollberg), a boat that rows off singing, a hidden cell, and a finale that
+stays silent until the listener has reached Stortorget.
+
+```bash
+ELEVENLABS_API_KEY=… node scripts/bellman/render.mjs     # voices + songs + effects → audio/out (cached)
+node scripts/bellman/build.mjs bellman.audioworld scripts/bellman/cover.webp
+```
+
+### Admin films
 
 `scripts/admin-film/` records the Swedish instruction film about the admin: a scripted browser builds a small walk
 and goes through the demo walk while Lova narrates. It needs the dev stack running, the demo walk imported and an
 admin account; output goes to `scripts/admin-film/out/` (mp4, WebVTT captions, chapters). One scene can be
-re-recorded on its own after a UI change.
+re-recorded on its own after a UI change. `--film bellman` records the second film instead: how "I Bellmans fotspår"
+is built (it needs that walk imported too), into `scripts/admin-film/out-bellman/`.
 
 ```bash
 npm i --no-save playwright@1.56.1
-FILM_EMAIL=… FILM_PASSWORD=… ELEVENLABS_API_KEY=… node scripts/admin-film/record.mjs [scene-id …]
+FILM_EMAIL=… FILM_PASSWORD=… ELEVENLABS_API_KEY=… node scripts/admin-film/record.mjs [--film bellman] [scene-id …]
 ```
 
 ## Roadmap

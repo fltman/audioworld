@@ -27,5 +27,7 @@ Klicka på ett kapitel för att hoppa dit i filmen.
 - [8:14 Hjälpen](#t=494)
 - [8:29 Avslutning](#t=509)
 
+Det finns också en film om hur [Bellmanrundan](#help/bellman/film) byggs, med visor och figurer i Gamla stan.
+
 > [!NOTE]
 > Filmen visar admin som den såg ut när den spelades in. Knapparna heter samma sak i dag, men detaljer kan skilja. Hjälpen här är alltid den senaste beskrivningen.
