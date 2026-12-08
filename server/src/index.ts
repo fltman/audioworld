@@ -48,7 +48,9 @@ async function main(): Promise<void> {
   app.use(cors({ origin: CORS_ORIGIN }));
   // The assistant carries whole conversations: a larger body limit, parsed before the default.
   app.use('/api/assistant', express.json({ limit: '2mb' }));
-  app.use(express.json());
+  // Courses carry long routes (up to 5,000 vertices) and zone polygons; Express's 100 kB
+  // default rejects a big walk's save with a 413.
+  app.use(express.json({ limit: '4mb' }));
   app.use(attachUser); // populates req.user from a Bearer token when present
 
   // Raw health check (not wrapped in the ApiResponse envelope).

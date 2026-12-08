@@ -21,6 +21,8 @@ import { isPathType } from './pointTypes';
 export interface DraftState {
   /** Id of the point being edited, or null for a brand-new point. */
   editingId: string | null;
+  /** updatedAt of the saved point this draft was opened from (null for a new point). */
+  baseUpdatedAt: string | null;
   courseId: string;
   type: PointType;
   name: string;
@@ -55,6 +57,9 @@ export interface DraftState {
   /** Wait-for-listener leash + toggle (path / path_triggered). */
   waitForListener: boolean;
   waitRadius: number;
+  /** False when the saved point has no waitRadius (the runtime then leashes at the audible /
+   *  trigger radius): the form shows that value but doesn't save it unless it's edited. */
+  waitRadiusSet: boolean;
   /** Show a compass arrow + distance in the client (path / path_triggered). */
   showWayfinding: boolean;
   /** Directional audibility wedge (static / path / path_triggered). */
@@ -104,6 +109,7 @@ const NUMERIC_DEFAULTS = {
 /** Non-numeric draft fields shared by freshDraft + pointToDraft's base. */
 const FLAG_DEFAULTS = {
   waitForListener: false,
+  waitRadiusSet: true,
   showWayfinding: false,
   fleeOnMove: false,
   directional: false,
@@ -134,6 +140,7 @@ const dirFields = (d: DraftState): { facing?: number; spread?: number } =>
 export function freshDraft(type: PointType, courseId: string): DraftState {
   return {
     editingId: null,
+    baseUpdatedAt: null,
     courseId,
     type,
     name: '',
@@ -161,6 +168,7 @@ export function freshDraft(type: PointType, courseId: string): DraftState {
 export function pointToDraft(point: AudioPoint): DraftState {
   const base: DraftState = {
     editingId: point.id,
+    baseUpdatedAt: point.updatedAt ?? null,
     courseId: point.courseId,
     type: point.type,
     name: point.name,
@@ -215,7 +223,8 @@ export function pointToDraft(point: AudioPoint): DraftState {
         speed: point.speed,
         endBehavior: point.endBehavior,
         waitForListener: point.waitForListener ?? false,
-        waitRadius: point.waitRadius ?? NUMERIC_DEFAULTS.waitRadius,
+        waitRadius: point.waitRadius ?? point.radius,
+        waitRadiusSet: point.waitRadius != null,
         showWayfinding: point.showWayfinding ?? false,
         characterId: point.characterId ?? '',
       };
@@ -240,7 +249,8 @@ export function pointToDraft(point: AudioPoint): DraftState {
         speed: point.speed,
         endBehavior: point.endBehavior,
         waitForListener: point.waitForListener ?? false,
-        waitRadius: point.waitRadius ?? NUMERIC_DEFAULTS.waitRadius,
+        waitRadius: point.waitRadius ?? point.triggerRadius,
+        waitRadiusSet: point.waitRadius != null,
         showWayfinding: point.showWayfinding ?? false,
         characterId: point.characterId ?? '',
       };
@@ -337,7 +347,7 @@ export function draftToInput(d: DraftState): DraftResult {
           speed: d.speed,
           endBehavior: d.endBehavior,
           waitForListener: d.waitForListener,
-          waitRadius: d.waitRadius,
+          ...(d.waitRadiusSet ? { waitRadius: d.waitRadius } : {}),
           showWayfinding: d.showWayfinding,
           ...(d.characterId ? { characterId: d.characterId } : {}),
           ...dirFields(d),
@@ -372,7 +382,7 @@ export function draftToInput(d: DraftState): DraftResult {
           speed: d.speed,
           endBehavior: d.endBehavior,
           waitForListener: d.waitForListener,
-          waitRadius: d.waitRadius,
+          ...(d.waitRadiusSet ? { waitRadius: d.waitRadius } : {}),
           showWayfinding: d.showWayfinding,
           ...(d.characterId ? { characterId: d.characterId } : {}),
           ...dirFields(d),

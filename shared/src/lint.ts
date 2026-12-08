@@ -54,6 +54,14 @@ export function flightCheck(points: AudioPoint[], zones?: AcousticZone[]): Fligh
             pointId: p.id,
           });
         }
+        // The guide only pauses — and a stop's clip only plays — while it dwells there.
+        if (s.audio?.url.trim() && !(s.dwellSec > 0)) {
+          issues.push({
+            severity: 'warning',
+            message: `"${p.name}" stop #${s.index + 1} has a clip but no wait time, so the clip never plays — give it a wait (s).`,
+            pointId: p.id,
+          });
+        }
       }
     }
   }

@@ -51,6 +51,8 @@ interface SourceNode {
   loopGapMs: number;
   /** Pending restart timer during a loop gap; cleared on silence and in dispose(). */
   gapTimer: number | null;
+  /** ctx time this source was last audible, for releasing ones left far behind. */
+  lastAudibleAt: number;
 }
 
 /** Loudness of a zone's ambient bed when the zone doesn't set `ambienceVolume`. */
@@ -60,6 +62,9 @@ const POS_TC = 0.05; // panner glide
 const GAIN_TC = 0.08; // loudness glide
 const RATE_TC = 0.06; // Doppler pitch glide
 const CUTOFF_TC = 0.08; // air-absorption filter glide
+const EVICT_AFTER_SEC = 180; // release a source not heard for this long (decoded audio is big)
+const EVICT_SWEEP_SEC = 20; // how often to look for such sources
+const LOAD_RETRY_MS = 4000; // retry a failed clip download this often while it should play
 
 /**
  * Web Audio spatializer built on decoded AudioBuffers. Shared by the client
@@ -88,6 +93,11 @@ export class AudioEngine {
   private readonly nodes = new Map<string, SourceNode>();
   private readonly buffers = new Map<string, AudioBuffer>();
   private readonly loading = new Set<string>();
+  /** When a clip last failed to load, so an audible point retries with a backoff. */
+  private readonly failedAt = new Map<string, number>();
+  /** Sources released while finished, so a re-created "Play once" stays done. */
+  private readonly finishedIds = new Set<string>();
+  private lastSweep = 0;
 
   // Acoustic-zone reverb: the whole mix is tapped into a convolver whose send level +
   // impulse are crossfaded as the listener enters/leaves zones, plus an ambient bed.
@@ -235,7 +245,15 @@ export class AudioEngine {
     await this.loadBuffer(url);
     if (this.ambientTarget !== url) return; // zone changed while decoding
     const buffer = this.buffers.get(url);
-    if (!buffer) return;
+    if (!buffer) {
+      // Failed (or still loading elsewhere): try again shortly while we're still in the zone.
+      const id = window.setTimeout(() => {
+        this.ambientTimers.delete(id);
+        if (this.ambientTarget === url && !this.ambient) void this.startAmbient(url);
+      }, LOAD_RETRY_MS);
+      this.ambientTimers.add(id);
+      return;
+    }
     const gain = this.ctx.createGain();
     gain.gain.value = 0;
     gain.connect(this.master);
@@ -309,7 +327,13 @@ export class AudioEngine {
 
       if (fs.audible) {
         const entering = !node.wasAudible;
-        if (entering && node.ended) node.ended = false; // re-arm a one-shot on re-entry
+        // Re-arm a finished one-shot on re-entry — except "Play once" (stopAfter), which
+        // stays done unless "Restart on re-entry" is also set. Otherwise GPS jitter at the
+        // edge of the radius would replay the story (or re-fire a jumpscare) on every crossing.
+        if (entering && node.ended && (!node.stopAfter || node.reload)) node.ended = false;
+        // A clip that failed to download (spotty mobile data) is retried while the point is
+        // audible, rather than leaving it silent for the rest of the walk.
+        if (!this.buffers.has(node.url)) this.retryLoad(node.url);
 
         if (!node.ended) {
           if (!node.src && node.gapTimer === null) {
@@ -332,7 +356,38 @@ export class AudioEngine {
         }
         node.wasAudible = false;
       }
+      if (fs.audible) node.lastAudibleAt = t;
     }
+    if (t - this.lastSweep > EVICT_SWEEP_SEC) {
+      this.lastSweep = t;
+      this.evictStale(t);
+    }
+  }
+
+  /**
+   * Release sources the listener left behind minutes ago. Decoded PCM is large (a 4-min
+   * stereo clip is ~90 MB), and keeping every clip of a long walk in memory gets the tab
+   * killed on an iPhone. A released source is rebuilt — and its clip re-fetched, usually
+   * from the HTTP/offline cache — if the listener comes back.
+   */
+  private evictStale(t: number): void {
+    for (const [id, node] of this.nodes) {
+      if (node.wasAudible || t - node.lastAudibleAt < EVICT_AFTER_SEC) continue;
+      if (node.ended) this.finishedIds.add(id);
+      this.clearGap(node);
+      this.stopSource(node);
+      try {
+        node.lowpass.disconnect();
+        node.panner.disconnect();
+        node.gain.disconnect();
+      } catch {
+        /* already torn down */
+      }
+      this.nodes.delete(id);
+    }
+    const inUse = new Set<string>([...this.nodes.values()].map((n) => n.url));
+    if (this.ambientTarget) inUse.add(this.ambientTarget);
+    for (const url of this.buffers.keys()) if (!inUse.has(url)) this.buffers.delete(url);
   }
 
   dispose(): void {
@@ -401,9 +456,10 @@ export class AudioEngine {
       stopAfter: fs.playback.stopAfter,
       reload: fs.playback.reload,
       wasAudible: false,
-      ended: false,
+      ended: this.finishedIds.has(fs.id),
       loopGapMs: 0,
       gapTimer: null,
+      lastAudibleAt: this.ctx.currentTime,
     };
     this.nodes.set(fs.id, node);
     void this.loadBuffer(fs.url);
@@ -489,14 +545,23 @@ export class AudioEngine {
     this.loading.add(url);
     try {
       const res = await fetch(url, { mode: 'cors' });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const arr = await res.arrayBuffer();
       const buffer = await this.decode(arr);
       this.buffers.set(url, buffer);
     } catch {
-      /* leave unloaded; ensure() will retry on the next encounter */
+      this.failedAt.set(url, performance.now()); // update() retries after a backoff
     } finally {
       this.loading.delete(url);
     }
+  }
+
+  /** Retry a clip that failed to load, at most every few seconds. */
+  private retryLoad(url: string): void {
+    const failed = this.failedAt.get(url);
+    if (failed == null || performance.now() - failed < LOAD_RETRY_MS) return;
+    this.failedAt.delete(url);
+    void this.loadBuffer(url);
   }
 
   /** decodeAudioData with a callback fallback for older Safari. */

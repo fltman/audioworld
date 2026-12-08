@@ -16,6 +16,7 @@ import * as Characters from '../models/character';
 import { metaFor } from '../models/upload';
 import { saveImage, saveToLibrary } from './library';
 import { generateImage } from './openrouter';
+import { consumeDaily, DAILY_GENERATE_MAX } from './rateLimit';
 import type { AuthUser } from './auth';
 import {
   designVoice,
@@ -223,11 +224,22 @@ export function pointForModel(p: AudioPoint): Record<string, unknown> {
   return rest;
 }
 
-function payCheck(ctx: ToolContext): ToolResult | null {
+/** The author's daily generation budget — the same one /api/generate draws from, so the
+ *  assistant can't be used to get around it. Counts one generation; fails when it's spent. */
+async function dailyCheck(ctx: ToolContext): Promise<ToolResult | null> {
+  const used = await consumeDaily(ctx.user.id, 'generate');
+  return used > DAILY_GENERATE_MAX
+    ? fail(`Daily generation limit reached (${DAILY_GENERATE_MAX}); it resets tomorrow (UTC).`)
+    : null;
+}
+
+async function payCheck(ctx: ToolContext): Promise<ToolResult | null> {
   if (!elevenConfigured()) return fail('Audio generation is not configured on this server (no ElevenLabs key).');
   if (ctx.paid.count >= MAX_PAID_PER_TURN) {
     return fail(`Generation limit for one reply reached (${MAX_PAID_PER_TURN}); ask the author before generating more.`);
   }
+  const overDaily = await dailyCheck(ctx);
+  if (overDaily) return overDaily;
   ctx.paid.count += 1;
   return null;
 }
@@ -370,7 +382,7 @@ async function run(name: string, args: Record<string, unknown>, ctx: ToolContext
         voiceId = g.voiceId;
       }
       if (!voiceId) return fail('Give a guide_id or a voice_id');
-      const blocked = payCheck(ctx);
+      const blocked = await payCheck(ctx);
       if (blocked) return blocked;
       const clip = await saveToLibrary(await generateTts(line, voiceId, 'eleven_v4'), `TTS: ${label(line)}`, 'voice', ctx.user.id);
       ctx.changed.add('library');
@@ -381,7 +393,7 @@ async function run(name: string, args: Record<string, unknown>, ctx: ToolContext
       const prompt = text(args.prompt, 500);
       if (!prompt) return fail('No prompt');
       const dur = typeof args.duration_sec === 'number' ? Math.max(0.5, Math.min(22, args.duration_sec)) : undefined;
-      const blocked = payCheck(ctx);
+      const blocked = await payCheck(ctx);
       if (blocked) return blocked;
       const clip = await saveToLibrary(await generateSoundEffect(prompt, dur), `SFX: ${prompt}`, 'sfx', ctx.user.id);
       ctx.changed.add('library');
@@ -394,6 +406,8 @@ async function run(name: string, args: Record<string, unknown>, ctx: ToolContext
       if (ctx.paid.images >= MAX_IMAGES_PER_TURN) {
         return fail(`Image limit for one reply reached (${MAX_IMAGES_PER_TURN}); ask the author before making more.`);
       }
+      const overDaily = await dailyCheck(ctx);
+      if (overDaily) return overDaily;
       ctx.paid.images += 1;
       const image = await saveImage(await generateImage(prompt, '16:9'), ctx.user.id);
       let applied = false;
@@ -424,7 +438,7 @@ async function run(name: string, args: Record<string, unknown>, ctx: ToolContext
         const g = await Characters.getCharacter(guideId);
         if (!g || !guideInReach(ctx, g)) return fail('No such guide');
       }
-      const blocked = payCheck(ctx);
+      const blocked = await payCheck(ctx);
       if (blocked) return blocked;
       const previews = await designVoice(description, text(args.sample_text, 1000));
       if (previews.length === 0) return fail('ElevenLabs returned no previews');

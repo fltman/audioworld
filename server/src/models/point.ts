@@ -54,9 +54,20 @@ export async function create(courseId: string, input: unknown): Promise<AudioPoi
   return rowToPoint(rows[0]!);
 }
 
-export async function update(id: string, input: unknown): Promise<AudioPoint | null> {
+/** Thrown by update() when `ifUpdatedAt` no longer matches: someone else (another tab, the
+ *  assistant) saved the point after the caller loaded it. */
+export class PointConflictError extends Error {}
+
+/**
+ * Replace a point. With `ifUpdatedAt` (the updatedAt the caller loaded), the write only
+ * happens if nobody has saved the point since — otherwise PointConflictError, so a stale
+ * editor copy can't silently wipe newer changes.
+ */
+export async function update(id: string, input: unknown, ifUpdatedAt?: string): Promise<AudioPoint | null> {
   const existing = await get(id);
   if (!existing) return null;
+  const expected = ifUpdatedAt ? new Date(ifUpdatedAt) : null;
+  if (expected && Number.isNaN(expected.getTime())) throw new PointConflictError('Bad ifUpdatedAt');
 
   const c = pointInputToColumns(input, existing.courseId);
   const { rows } = await pool.query<PointRow>(
@@ -64,7 +75,9 @@ export async function update(id: string, input: unknown): Promise<AudioPoint | n
        name = $1, type = $2, audio_kind = $3, audio_url = $4, audio_title = $5,
        audio_description = $6, audio_tags = $7, volume = $8, playback = $9,
        config = $10, sync = $11, start_at = $12, updated_at = now()
-     WHERE id = $13 RETURNING *`,
+     WHERE id = $13
+       AND ($14::timestamptz IS NULL OR date_trunc('milliseconds', updated_at) = $14::timestamptz)
+     RETURNING *`,
     [
       c.name,
       c.type,
@@ -79,8 +92,10 @@ export async function update(id: string, input: unknown): Promise<AudioPoint | n
       c.sync,
       c.start_at,
       id,
+      expected ? expected.toISOString() : null,
     ]
   );
+  if (!rows[0] && expected) throw new PointConflictError('Point changed since it was loaded');
   if (rows[0]) await touchCourse(existing.courseId);
   return rows[0] ? rowToPoint(rows[0]) : null;
 }

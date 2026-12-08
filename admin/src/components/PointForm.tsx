@@ -880,7 +880,7 @@ export default function PointForm(props: Props) {
         <NumberField
           label="Leash / resume radius (m)"
           value={draft.waitRadius}
-          onValue={(n) => onChange({ waitRadius: n })}
+          onValue={(n) => onChange({ waitRadius: n, waitRadiusSet: true })}
         />
       )}
 

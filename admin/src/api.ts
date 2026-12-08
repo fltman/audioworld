@@ -155,8 +155,13 @@ export const api = {
     request<AudioPoint[]>(`/api/courses/${courseId}/points`),
   createPoint: (courseId: string, input: AudioPointInput) =>
     request<AudioPoint>(`/api/courses/${courseId}/points`, jsonBody('POST', input)),
-  updatePoint: (id: string, input: AudioPointInput) =>
-    request<AudioPoint>(`/api/points/${id}`, jsonBody('PUT', input)),
+  /** `ifUpdatedAt`: the updatedAt the edit started from — the server refuses (409) when the
+   *  point has been saved since, instead of overwriting the newer version. */
+  updatePoint: (id: string, input: AudioPointInput, ifUpdatedAt?: string) =>
+    request<AudioPoint>(
+      `/api/points/${id}${ifUpdatedAt ? `?ifUpdatedAt=${encodeURIComponent(ifUpdatedAt)}` : ''}`,
+      jsonBody('PUT', input),
+    ),
   deletePoint: (id: string) =>
     request<{ id: string }>(`/api/points/${id}`, { method: 'DELETE' }),
 

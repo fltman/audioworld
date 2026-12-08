@@ -167,6 +167,8 @@ const GPS_REJECT_TOLERANCE = 3; // accept after this many rejects (a real GPS re
 const MAX_FIX_GAP_SEC = 2; // cap the dt used for the teleport check so held rejects
 //                            don't loosen the speed bound without limit
 const GPS_STALE_MS = 10_000; // warn when no good fix has landed for this long
+const RADIAL_VEL_TC_SEC = 1; // Doppler velocity smoothing — longer than the GPS fix interval
+const CENTRE_WITHIN_M = 4; // closer than this, fade a source to centred (GPS bearing is noise)
 const COMMIT_DWELL_MS = 1500; // sustained audibility required before an exclusive commit
 
 function smoothHeading(prev: number | null, next: number): number {
@@ -250,6 +252,8 @@ export class ExperienceEngine {
   private readonly locked = new Set<string>();
   /** Previous-frame distance per point, for Doppler radial velocity. */
   private readonly prevDistance = new Map<string, number>();
+  /** Smoothed radial velocity per point (m/s, +ve receding), for Doppler. */
+  private readonly radialVel = new Map<string, number>();
   /** Sim-mode speed: per-frame from discrete key steps (GPS path uses fixes instead). */
   private prevUser: Coordinates | null = null;
   private smoothedSpeed = 0;
@@ -259,6 +263,10 @@ export class ExperienceEngine {
   /** GPS glitch shield: last accepted fix time + consecutive-reject counter. */
   private lastAcceptedFixPerf = 0;
   private rejectStreak = 0;
+  /** Last position the fallback (no device speed) walking-speed estimate measured from. */
+  private speedAnchor: { coords: Coordinates; t: number } | null = null;
+  /** Listeners that bring the AudioContext back after an iOS interruption / lock. */
+  private wakeListeners: Array<[EventTarget, string, () => void]> = [];
   /** perf time each point became continuously audible (for the commit dwell gate). */
   private readonly audibleSince = new Map<string, number>();
 
@@ -338,6 +346,7 @@ export class ExperienceEngine {
     // will unlock. Do NOT await it: on a first-visit HTTPS origin resume() can stay
     // pending until the gesture fully settles, which would block opening the experience.
     void this.ctx.resume().catch(() => {});
+    this.watchAudioContext(this.ctx);
     this.audio = new AudioEngine(this.ctx);
     // Anchor the device clock so a resumed run continues from its saved elapsed time
     // (individual-timed points read this clock; global points use the shared wall clock).
@@ -365,14 +374,15 @@ export class ExperienceEngine {
           // Glitch shield: once positioned, drop a fix that's far too inaccurate or
           // that implies an impossible jump — unless several arrive in a row (a genuine
           // GPS re-lock after a tunnel), so we converge instead of freezing forever.
+          // A cell-tower/Wi-Fi-grade fix (hundreds of metres) is never used — not as the
+          // first fix, and not after a reject streak. Held for even a few seconds it could
+          // commit a crossroads, raise flags, arm a jumpscare or start a follower.
+          if (fix.accuracy != null && fix.accuracy > MAX_FIX_ACCURACY_M) return;
           if (this.userLive && this.prevFix) {
             // Cap dt so a run of held rejects can't keep loosening the speed bound.
             const dt = Math.min(MAX_FIX_GAP_SEC, Math.max(0.25, (now - this.prevFix.t) / 1000));
             const implied = calculateDistance(this.prevFix.coords, fix.coords) / dt;
-            const bad =
-              (fix.accuracy != null && fix.accuracy > MAX_FIX_ACCURACY_M) ||
-              implied > MAX_FIX_SPEED_MPS;
-            if (bad && this.rejectStreak < GPS_REJECT_TOLERANCE) {
+            if (implied > MAX_FIX_SPEED_MPS && this.rejectStreak < GPS_REJECT_TOLERANCE) {
               this.rejectStreak += 1;
               return; // keep the last good position; don't move on a glitch
             }
@@ -386,8 +396,26 @@ export class ExperienceEngine {
           let spd = 0;
           if (fix.speed != null && fix.speed >= 0) {
             spd = fix.speed;
-          } else if (this.prevFix) {
-            spd = calculateDistance(this.prevFix.coords, fix.coords) / Math.max(0.25, (now - this.prevFix.t) / 1000);
+          } else {
+            // No device speed: measure from an anchor, and only count a move once it is
+            // clearly bigger than the GPS jitter — a few metres of wobble per second would
+            // otherwise read as walking, and "hold still" reveals would never fire.
+            const a = this.speedAnchor;
+            const jitter = Math.min(15, Math.max(5, (fix.accuracy ?? 10) / 2));
+            if (!a) {
+              this.speedAnchor = { coords: fix.coords, t: now };
+            } else {
+              const d = calculateDistance(a.coords, fix.coords);
+              const sec = Math.max(0.25, (now - a.t) / 1000);
+              if (d > jitter) {
+                spd = d / sec;
+                this.speedAnchor = { coords: fix.coords, t: now };
+              } else {
+                // Still inside the jitter circle: keep the last estimate for a few seconds
+                // (a slow walker takes a moment to leave it), then call it standing still.
+                spd = sec > 4 ? 0 : this.userSpeedLive;
+              }
+            }
           }
           this.userSpeedLive = this.userSpeedLive * 0.5 + Math.min(spd, 15) * 0.5;
           this.prevFix = { coords: fix.coords, t: now };
@@ -404,6 +432,33 @@ export class ExperienceEngine {
         if (result === 'denied') this.orientationDenied = true;
       });
     }
+  }
+
+  /**
+   * iOS suspends ("interrupted"/"suspended") the AudioContext on a phone call, Siri, an
+   * alarm or some lock/unlock cycles, and never resumes it by itself — the walk would carry
+   * on silently. Resume whenever the context drops out of "running" and the page can play:
+   * on its own state change, when the page becomes visible again, and on any tap.
+   */
+  private watchAudioContext(ctx: AudioContext): void {
+    const wake = (): void => {
+      if (this.ctx !== ctx || ctx.state === 'running' || ctx.state === 'closed') return;
+      void ctx.resume().catch(() => {});
+    };
+    const onState = (): void => {
+      if (!document.hidden) wake();
+    };
+    const onVisible = (): void => {
+      if (!document.hidden) wake();
+    };
+    this.wakeListeners = [
+      [ctx, 'statechange', onState],
+      [document, 'visibilitychange', onVisible],
+      [window, 'pageshow', wake],
+      [document, 'pointerdown', wake],
+      [document, 'touchend', wake],
+    ];
+    for (const [target, type, fn] of this.wakeListeners) target.addEventListener(type, fn);
   }
 
   /** Current server-synced wall-clock time in ms (for global/shared points). */
@@ -476,6 +531,11 @@ export class ExperienceEngine {
     const rawSpeed = this.prevUser && dtSec > 0 ? calculateDistance(this.prevUser, user) / dtSec : 0;
     this.smoothedSpeed = this.smoothedSpeed * 0.7 + Math.min(rawSpeed, 15) * 0.3;
     this.prevUser = user;
+    // No fix for a while (iOS throttles updates when you stop moving): don't freeze the
+    // last walking speed — let it fall toward zero so hold-still points can still trigger.
+    if (!this.sim && this.lastAcceptedFixPerf && nowPerf - this.lastAcceptedFixPerf > 2000) {
+      this.userSpeedLive *= Math.exp(-dtSec / 1.5);
+    }
     const userSpeed = this.sim ? this.smoothedSpeed : this.userSpeedLive;
     // Anonymous heatmap: accumulate seconds dwelt in each coarse (~11 m) grid cell.
     if (!this.sim) {
@@ -560,8 +620,25 @@ export class ExperienceEngine {
         point.type === 'static_circling' ||
         point.type === 'path_triggered' ||
         (point.type === 'follow_user' && (point.mode ?? 'attach') !== 'attach');
-      const playbackRate = isMover ? dopplerRate(r.distance, prevDist ?? null, dtSec) : 1;
-      const elevation = elevationRad(point.height ?? 0, r.distance);
+      // Doppler from a SMOOTHED radial velocity: the listener's position only moves when a
+      // GPS fix lands (~1 Hz), so the raw per-frame delta spikes (a 1.4 m step in one frame
+      // reads as 80+ m/s) and the pitch would wobble once a second while walking.
+      let playbackRate = 1;
+      if (isMover && prevDist != null && dtSec > 0) {
+        const v = Math.max(-35, Math.min(35, (r.distance - prevDist) / dtSec));
+        const prevV = this.radialVel.get(point.id) ?? 0;
+        const vs = prevV + (v - prevV) * (1 - Math.exp(-dtSec / RADIAL_VEL_TC_SEC));
+        this.radialVel.set(point.id, vs);
+        playbackRate = dopplerRate(vs, 0, 1);
+      }
+      // Standing on a sound: within a few metres GPS jitter swings the bearing all the way
+      // round, so the voice would flip between the ears every fix. Lift it overhead
+      // (= centred between the ears) as the listener closes in.
+      let elevation = elevationRad(point.height ?? 0, r.distance);
+      if (point.type !== 'follow_user' && r.distance < CENTRE_WITHIN_M) {
+        const w = Math.max(0, r.distance) / CENTRE_WITHIN_M;
+        elevation = elevation + (Math.PI / 2 - elevation) * (1 - w);
+      }
       // Occlusion: each acoustic-zone wall between listener and source muffles it further.
       let walls = 0;
       if (r.position && this.zones.length > 0) {
@@ -709,41 +786,6 @@ export class ExperienceEngine {
       });
     }
 
-    // Eyes-up sonar: ping toward the nearest not-yet-heard point (faster as you close
-    // in), plus a brighter earcon whenever a new point comes into earshot.
-    if (this.eyesUp && this.audio) {
-      let target: MapSource | null = null;
-      let best = Infinity;
-      for (const s of sources) {
-        if (s.audible || !s.position) continue;
-        const d = calculateDistance(user, s.position);
-        if (d < best) {
-          best = d;
-          target = s;
-        }
-      }
-      if (target?.position) {
-        const az = relativeBearing(calculateBearing(user, target.position), heading);
-        const radius = target.audibleRadius || 50;
-        const interval = Math.max(220, Math.min(1600, 220 + Math.max(0, best - radius) * 12));
-        if (nowPerf - this.lastPingAt >= interval) {
-          this.lastPingAt = nowPerf;
-          this.audio.ping(az, 'nav');
-        }
-      }
-      if (blips.length > this.lastAudibleCount) this.audio.ping(0, 'arrive');
-    }
-    this.lastAudibleCount = blips.length;
-
-    this.audio?.update(frame);
-
-    // Persist the run periodically so a reload / iOS tab-kill mid-walk can resume with
-    // flags, crossroads locks and progress intact.
-    if (this.persistKey && !this.sim && nowPerf - this.lastPersistPerf > 5000) {
-      this.lastPersistPerf = nowPerf;
-      this.persist();
-    }
-
     // Where to go now: the next sounds of the last point reached that leads on (those not
     // yet heard and not already in earshot), else the nearest sounds you can't hear yet.
     // A point with its own wayfinding arrow already has one.
@@ -760,6 +802,47 @@ export class ExperienceEngine {
             .filter((c) => !cued.has(c.id))
             .sort((a, b) => a.distance - b.distance)
             .slice(0, NEARBY_COUNT);
+
+    // Eyes-up sonar: ping toward where to go next (faster as you close in), plus a brighter
+    // earcon whenever a new point comes into earshot. Like the on-screen "next" cue it
+    // prefers the linked next sounds, else the nearest UNHEARD reachable sound — never a
+    // sound just heard or a branch a crossroads has locked. With nothing new left it
+    // falls back to a moving guide, so you can find your way back to it.
+    if (this.eyesUp && this.audio) {
+      const byDistance = (a: Nearby, b: Nearby) => a.distance - b.distance;
+      const linked = (from?.next ?? [])
+        .map((id) => reachable.get(id))
+        .filter((n): n is Nearby & { audible: boolean } => !!n && !n.audible && !n.heard)
+        .sort(byDistance);
+      const isGuide = (id: string) => {
+        const t = sources.find((s) => s.id === id)?.type;
+        return t === 'path' || t === 'path_triggered';
+      };
+      const target =
+        linked[0] ??
+        candidates.filter((c) => !c.heard).sort(byDistance)[0] ??
+        candidates.filter((c) => isGuide(c.id)).sort(byDistance)[0] ??
+        null;
+      if (target) {
+        const radius = sources.find((s) => s.id === target.id)?.audibleRadius || 50;
+        const interval = Math.max(220, Math.min(1600, 220 + Math.max(0, target.distance - radius) * 12));
+        if (nowPerf - this.lastPingAt >= interval) {
+          this.lastPingAt = nowPerf;
+          this.audio.ping(target.az, 'nav');
+        }
+      }
+      if (blips.length > this.lastAudibleCount) this.audio.ping(0, 'arrive');
+    }
+    this.lastAudibleCount = blips.length;
+
+    this.audio?.update(frame);
+
+    // Persist the run periodically so a reload / iOS tab-kill mid-walk can resume with
+    // flags, crossroads locks and progress intact.
+    if (this.persistKey && !this.sim && nowPerf - this.lastPersistPerf > 5000) {
+      this.lastPersistPerf = nowPerf;
+      this.persist();
+    }
 
     return {
       user, headingDeg, accuracy, blips, sources, waypoints, nearby,
@@ -831,6 +914,8 @@ export class ExperienceEngine {
   }
 
   dispose(): void {
+    for (const [target, type, fn] of this.wakeListeners) target.removeEventListener(type, fn);
+    this.wakeListeners = [];
     this.geoWatch?.stop();
     this.headingWatch?.stop();
     for (const [type, fn] of this.simListeners) window.removeEventListener(type, fn, true);

@@ -27,8 +27,17 @@ pointsRouter.put(
   requireRole('superuser', 'admin'),
   asyncHandler(async (req: AuthedRequest, res) => {
     if (!(await guardPoint(req, res))) return;
-    const data = await Points.update(req.params.id, req.body);
-    res.json({ success: true, data });
+    const ifUpdatedAt = typeof req.query.ifUpdatedAt === 'string' ? req.query.ifUpdatedAt : undefined;
+    try {
+      const data = await Points.update(req.params.id, req.body, ifUpdatedAt);
+      res.json({ success: true, data });
+    } catch (e) {
+      if (!(e instanceof Points.PointConflictError)) throw e;
+      res.status(409).json({
+        success: false,
+        error: 'This point was changed after you opened it (by the assistant or another tab). Close it and open it again to see the latest version.',
+      });
+    }
   })
 );
 

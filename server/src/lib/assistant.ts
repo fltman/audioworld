@@ -281,6 +281,38 @@ async function streamStep(
 }
 
 /**
+ * Make a (possibly cut-short) turn safe to store and send back to the model: every
+ * assistant tool call needs a matching tool result, or the next request is rejected.
+ * Calls that never ran get a "not run" result, and a note says the reply was cut off.
+ */
+export function closeTurn(appended: AssistantMessage[], why: string): AssistantMessage[] {
+  const out: AssistantMessage[] = [];
+  for (let i = 0; i < appended.length; i++) {
+    const m = appended[i]!;
+    out.push(m);
+    if (m.role !== 'assistant' || !m.tool_calls?.length) continue;
+    const answered = new Set<string>();
+    for (let j = i + 1; j < appended.length && appended[j]!.role === 'tool'; j++) {
+      answered.add((appended[j] as { tool_call_id: string }).tool_call_id);
+    }
+    const missing = m.tool_calls.filter((c) => !answered.has(c.id));
+    if (missing.length === 0) continue;
+    // Put the stand-in results right after the existing results for this message.
+    let k = i + 1;
+    while (k < appended.length && appended[k]!.role === 'tool') out.push(appended[k++]!);
+    for (const c of missing) {
+      out.push({ role: 'tool', tool_call_id: c.id, content: JSON.stringify({ ok: false, summary: `Not run — ${why}.` }) });
+    }
+    i = k - 1;
+  }
+  const last = out[out.length - 1];
+  if (last && !(last.role === 'assistant' && !last.tool_calls?.length)) {
+    out.push({ role: 'assistant', content: `(${why[0]!.toUpperCase()}${why.slice(1)} — the steps above did run.)` });
+  }
+  return out;
+}
+
+/**
  * Answer one author message: call the model, run the tools it asks for, feed the results
  * back, and repeat until it replies without tools. Everything streams through `emit`.
  */
@@ -296,6 +328,9 @@ export async function runAssistant(opts: {
   /** Context for this turn only (e.g. what changed since the last reply), put before the
    *  author's latest message for the model — not stored in the conversation. */
   preface?: string | null;
+  /** Receives each message as it's produced, so the caller can still save what the turn
+   *  already did (tool calls, generated clips) when a later step fails or is stopped. */
+  out?: AssistantMessage[];
 }): Promise<AssistantMessage[]> {
   const system = buildSystemPrompt(opts.course, opts.points, opts.guides, opts.persona);
   // Cache the (large) system prompt across this turn's tool rounds.
@@ -306,7 +341,7 @@ export async function runAssistant(opts: {
     { role: 'system', content: [{ type: 'text', text: system, cache_control: { type: 'ephemeral' } }] },
     ...history,
   ];
-  const appended: AssistantMessage[] = [];
+  const appended: AssistantMessage[] = opts.out ?? [];
   const changed = new Set<AssistantChange>();
   const paid = { count: 0, images: 0 };
   const guideIds = new Set(opts.guides.map((g) => g.id));

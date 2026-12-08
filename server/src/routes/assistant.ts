@@ -11,7 +11,7 @@ import { dailyQuota, rateLimit } from '../lib/rateLimit';
 import { canManageCourse, requireRole, type AuthedRequest } from '../lib/auth';
 import { OpenRouterError, openrouterConfigured } from '../lib/openrouter';
 import { ElevenError, createVoiceFromPreview, elevenConfigured } from '../lib/eleven';
-import { runAssistant, sanitizeHistory } from '../lib/assistant';
+import { closeTurn, runAssistant, sanitizeHistory } from '../lib/assistant';
 import { guidesInReach } from '../lib/assistantTools';
 
 /**
@@ -164,24 +164,37 @@ assistantRouter.post(
       if (!res.writableEnded) res.write(': ping\n\n');
     }, 15_000);
     emit({ type: 'chat', chat: { id: chat.id, title: chat.title, updatedAt: new Date().toISOString(), messageCount: 0 } });
-    try {
-      const appended = await runAssistant({ course, user, points, guides, persona, history, emit, signal: ac.signal, preface });
-      // Save the reply, and how the course looks now (after anything the tools changed).
+    const appended: AssistantMessage[] = [];
+    let saved = false;
+    // Save the turn, and how the course looks now (after anything the tools changed) — also
+    // when the turn fails or is stopped part-way, so the chat remembers what already ran and
+    // the next turn doesn't redo (and re-pay for) it.
+    const save = async (messages: AssistantMessage[]) => {
       const [c2, p2, g2] = await Promise.all([
         Courses.getCourse(course.id),
         Points.listByCourse(course.id),
         Characters.listCharacters(user.id, user.role === 'admin'),
       ]);
       await Chats.saveChat(chat.id, {
-        messages: [...history, ...appended],
+        messages: [...history, ...messages],
         // Same guide filter as above, or the next turn would report other users' guides as changes.
         seen: fingerprint(c2 ?? course, p2, guidesInReach(g2, user, c2 ?? course, p2)),
       });
+      saved = true;
+    };
+    try {
+      await runAssistant({ course, user, points, guides, persona, history, emit, signal: ac.signal, preface, out: appended });
+      await save(closeTurn(appended, ac.signal.aborted ? 'stopped by the author' : 'cut off'));
     } catch (e) {
       if (!ac.signal.aborted) {
         const known = e instanceof OpenRouterError || e instanceof ElevenError;
         emit({ type: 'error', error: known ? e.message : 'Something went wrong — try again.' });
         if (!known) console.error('[assistant]', e);
+      }
+      if (!saved && appended.length > 0) {
+        await save(closeTurn(appended, ac.signal.aborted ? 'stopped by the author' : 'cut off by an error')).catch((err) =>
+          console.error('[assistant] saving a partial turn failed', err),
+        );
       }
     } finally {
       clearInterval(ping);

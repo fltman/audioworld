@@ -11,6 +11,7 @@ import {
   downloadPack,
   offlineSupported,
   packEstimate,
+  packIsCurrent,
   packMeta,
   removePack,
   type PackMeta,
@@ -51,13 +52,15 @@ export function StartGate({ courseId, course: initialCourse, preferSim, onReady,
       setPoints(pub.points);
       // Offer resume only for a PUBLISHED course: an unpublished draft can be edited
       // freely without changing the run key, so a restored run might not match it.
+      // Never in simulation (?sim=1): it doesn't save progress, so it mustn't load the real
+      // walk's either.
       setResumable(
-        pub.course.publishedAt ? readResumable(runKey(courseId, pub.course.publishedAt)) : null
+        pub.course.publishedAt && !preferSim ? readResumable(runKey(courseId, pub.course.publishedAt)) : null
       );
     } catch {
       setLoadFailed(true);
     }
-  }, [courseId]);
+  }, [courseId, preferSim]);
 
   useEffect(() => {
     void load();
@@ -106,7 +109,7 @@ export function StartGate({ courseId, course: initialCourse, preferSim, onReady,
     setDownloading({ done: 0, total: 0 });
     setError(null);
     try {
-      const meta = await downloadPack(courseId, points, course.zones ?? [], setDownloading);
+      const meta = await downloadPack(courseId, points, course.zones ?? [], course.publishedAt, setDownloading);
       setPack(meta);
     } catch {
       setError('Could not download this walk for offline use');
@@ -201,13 +204,29 @@ export function StartGate({ courseId, course: initialCourse, preferSim, onReady,
                 {testing ? 'Playing…' : tested ? '▶ Play again' : '▶ Test sound'}
               </button>
               {canOffline &&
-                (pack ? (
-                  <span className="offline__row">
-                    <span className="offline__ok">✓ Available offline</span>
-                    <button type="button" className="linkish" onClick={() => void handleRemove()}>
-                      Remove
-                    </button>
-                  </span>
+                (pack && !downloading ? (
+                  packIsCurrent(pack, course?.publishedAt) ? (
+                    <span className="offline__row">
+                      <span className="offline__ok">✓ Available offline</span>
+                      <button type="button" className="linkish" onClick={() => void handleRemove()}>
+                        Remove
+                      </button>
+                    </span>
+                  ) : (
+                    <span className="offline__row">
+                      <span className="offline__pct">
+                        {pack.missing
+                          ? `⚠ ${pack.missing} clip${pack.missing === 1 ? '' : 's'} missing offline`
+                          : '⚠ Offline copy is out of date'}
+                      </span>
+                      <button type="button" className="linkish" onClick={() => void handleDownload()}>
+                        Update
+                      </button>
+                      <button type="button" className="linkish" onClick={() => void handleRemove()}>
+                        Remove
+                      </button>
+                    </span>
+                  )
                 ) : downloading ? (
                   <span className="offline__progress">
                     <span className="offline__bar">

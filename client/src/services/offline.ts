@@ -28,6 +28,15 @@ export interface PackMeta {
   audio: number;
   /** True if the footprint was too big for full z16 detail (coarser map only). */
   capped: boolean;
+  /** Clips that failed to download — the pack is incomplete when > 0. */
+  missing?: number;
+  /** The published version the pack was made from; a republish makes it stale. */
+  publishedAt?: string | null;
+}
+
+/** Whether a saved pack covers this published version in full. */
+export function packIsCurrent(meta: PackMeta, publishedAt: string | null | undefined): boolean {
+  return !meta.missing && meta.publishedAt !== undefined && meta.publishedAt === (publishedAt ?? null);
 }
 
 export interface PackProgress {
@@ -154,9 +163,13 @@ export async function downloadPack(
   courseId: string,
   points: AudioPoint[],
   zones: AcousticZone[],
+  publishedAt: string | null | undefined,
   onProgress?: (p: PackProgress) => void
 ): Promise<PackMeta> {
   if (!offlineSupported()) throw new Error('Offline is not available in this browser');
+  // Start clean: an update after a republish must not keep the old version's clips
+  // (upload names are unique, so they would only pile up).
+  await caches.delete(cacheName(courseId)).catch(() => false);
 
   const b = courseBounds(points);
   const audio = audioUrlsOf(points, zones);
@@ -170,12 +183,14 @@ export async function downloadPack(
     onProgress?.({ done, total });
   };
 
+  let missing = 0;
   for (const u of audio) {
     try {
       const r = await fetch(u);
-      if (r.ok) await cache.put(u, r);
+      if (!r.ok) throw new Error(`HTTP ${r.status}`);
+      await cache.put(u, r);
     } catch {
-      /* skip a clip that won't load */
+      missing += 1; // keep going, but don't claim the pack is complete
     }
     bump();
   }
@@ -189,7 +204,14 @@ export async function downloadPack(
     bump();
   });
 
-  const meta: PackMeta = { at: Date.now(), tiles: tiles.length, audio: audio.length, capped };
+  const meta: PackMeta = {
+    at: Date.now(),
+    tiles: tiles.length,
+    audio: audio.length - missing,
+    capped,
+    missing,
+    publishedAt: publishedAt ?? null,
+  };
   try {
     localStorage.setItem(markerKey(courseId), JSON.stringify(meta));
   } catch {

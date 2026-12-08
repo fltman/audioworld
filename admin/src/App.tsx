@@ -753,7 +753,7 @@ export default function App() {
         const r = draftToInput(pointToDraft(p));
         if ('error' in r) continue;
         patch(r.input);
-        updated.push(await api.updatePoint(p.id, r.input));
+        updated.push(await api.updatePoint(p.id, r.input, p.updatedAt));
       }
       const byId = new Map(updated.map((u) => [u.id, u]));
       setPoints((prev) => prev.map((p) => byId.get(p.id) ?? p));
@@ -808,15 +808,24 @@ export default function App() {
     try {
       const editingId = draft.editingId;
       const saved = editingId
-        ? await api.updatePoint(editingId, result.input)
+        ? await api.updatePoint(editingId, result.input, draft.baseUpdatedAt ?? undefined)
         : await api.createPoint(draft.courseId, result.input);
       // Points folded into this path (their audio is now its stops) are removed — for a new
       // path and for an existing one extended via "Add points" alike.
-      await Promise.all(absorbed.map((id) => api.deletePoint(id).catch(() => undefined)));
+      // A delete that fails keeps its point on the map (it still exists on the server and
+      // would otherwise reappear on reload and play twice: as itself and as a stop).
+      const failed = new Set<string>();
+      await Promise.all(absorbed.map((id) => api.deletePoint(id).catch(() => failed.add(id))));
+      const removed = absorbed.filter((id) => !failed.has(id));
       setPoints((prev) => {
-        const kept = prev.filter((p) => !absorbed.includes(p.id));
+        const kept = prev.filter((p) => !removed.includes(p.id));
         return editingId ? kept.map((p) => (p.id === saved.id ? saved : p)) : [...kept, saved];
       });
+      if (failed.size > 0) {
+        setError(
+          `Saved, but ${failed.size} folded-in point${failed.size === 1 ? '' : 's'} could not be removed — delete ${failed.size === 1 ? 'it' : 'them'} by hand, or ${failed.size === 1 ? 'its' : 'their'} sound plays twice.`,
+        );
+      }
       setDraft(null);
     } catch (e) {
       setFormError(msg(e));
