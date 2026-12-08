@@ -10,8 +10,8 @@ async function main(): Promise<void> {
     console.error('Usage: npm run create-admin -- <email> <password>');
     process.exit(1);
   }
-  if (password.length < 6) {
-    console.error('Password must be at least 6 characters');
+  if (password.length < 10) {
+    console.error('Password must be at least 10 characters');
     process.exit(1);
   }
   await applySchema();

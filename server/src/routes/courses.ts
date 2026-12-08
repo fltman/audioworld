@@ -8,6 +8,7 @@ import type {
   AnalyticsReport,
   AudioPoint,
   Coordinates,
+  Course,
   CourseBundle,
   CourseInput,
   PublishedCourse,
@@ -18,11 +19,11 @@ import { flightCheck, isValidSlug, MAX_SLUG_LENGTH } from '@audioworld/shared';
 import * as Courses from '../models/course';
 import * as Points from '../models/point';
 import * as Uploads from '../models/upload';
-import { ValidationError } from '../lib/mapping';
+import { checkAudioUrl, ValidationError } from '../lib/mapping';
 import { asyncHandler } from '../lib/http';
 import { buildBundle, extForAsset, rewritePointUrls, rewriteZoneUrls } from '../lib/bundle';
 import { UPLOAD_DIR } from '../env';
-import { canManageCourse, requireRole, type AuthedRequest } from '../lib/auth';
+import { canManageCourse, requireRole, type AuthUser, type AuthedRequest } from '../lib/auth';
 
 export const coursesRouter = Router();
 
@@ -39,6 +40,24 @@ async function loadManageable(req: AuthedRequest, res: import('express').Respons
   }
   return course;
 }
+
+/** What anyone may see of a course: never the authoring notes or who owns it. */
+function publicView(c: Course): Course {
+  const { idea: _idea, backgroundInfo: _bg, ownerId: _owner, ...rest } = c;
+  return rest;
+}
+
+/**
+ * The course as this caller may see it: in full to whoever manages it, the public view of a
+ * published course to everyone else, and nothing at all (null → 404) of someone else's draft.
+ */
+function visibleTo(user: AuthUser | undefined, c: Course): Course | null {
+  if (canManageCourse(user, c.ownerId)) return c;
+  return c.publishedAt ? publicView(c) : null;
+}
+
+const notFound = (res: import('express').Response) =>
+  res.status(404).json({ success: false, error: 'Course not found' });
 
 function validateCourseInput(body: unknown): CourseInput {
   if (!body || typeof body !== 'object' || Array.isArray(body)) {
@@ -285,7 +304,9 @@ function parseZones(value: unknown): AcousticZone[] | undefined {
         : 'room',
       wet: typeof o.wet === 'number' ? clamp01(o.wet) : 0.5,
     };
-    if (typeof o.ambienceUrl === 'string' && o.ambienceUrl.trim()) zone.ambienceUrl = o.ambienceUrl;
+    if (typeof o.ambienceUrl === 'string' && o.ambienceUrl.trim()) {
+      zone.ambienceUrl = checkAudioUrl(o.ambienceUrl, `zones[${i}].ambienceUrl`);
+    }
     if (typeof o.ambienceVolume === 'number') zone.ambienceVolume = clamp01(o.ambienceVolume);
     return zone;
   });
@@ -293,9 +314,11 @@ function parseZones(value: unknown): AcousticZone[] | undefined {
 
 coursesRouter.get(
   '/',
-  asyncHandler(async (req, res) => {
+  asyncHandler(async (req: AuthedRequest, res) => {
     // ?published=1 is the listener's catalogue: only courses that have been published.
-    const data = await Courses.listCourses({ publishedOnly: req.query.published === '1' });
+    // Without it, the caller also sees the drafts they manage (the admin's course list).
+    const all = await Courses.listCourses({ publishedOnly: req.query.published === '1' });
+    const data = all.map((c) => visibleTo(req.user, c)).filter((c): c is Course => c !== null);
     res.json({ success: true, data });
   })
 );
@@ -303,13 +326,11 @@ coursesRouter.get(
 // Public: resolve a short address (`<site>/<slug>`) to its course.
 coursesRouter.get(
   '/by-slug/:slug',
-  asyncHandler(async (req, res) => {
+  asyncHandler(async (req: AuthedRequest, res) => {
     const slug = req.params.slug.toLowerCase();
-    const data = isValidSlug(slug) ? await Courses.getBySlug(slug) : null;
-    if (!data) {
-      res.status(404).json({ success: false, error: 'Course not found' });
-      return;
-    }
+    const found = isValidSlug(slug) ? await Courses.getBySlug(slug) : null;
+    const data = found && visibleTo(req.user, found);
+    if (!data) return void notFound(res);
     res.json({ success: true, data });
   })
 );
@@ -325,12 +346,10 @@ coursesRouter.post(
 
 coursesRouter.get(
   '/:id',
-  asyncHandler(async (req, res) => {
-    const data = await Courses.getCourse(req.params.id);
-    if (!data) {
-      res.status(404).json({ success: false, error: 'Course not found' });
-      return;
-    }
+  asyncHandler(async (req: AuthedRequest, res) => {
+    const found = await Courses.getCourse(req.params.id);
+    const data = found && visibleTo(req.user, found);
+    if (!data) return void notFound(res);
     res.json({ success: true, data });
   })
 );
@@ -391,17 +410,17 @@ coursesRouter.post(
   })
 );
 
-// Public: the frozen published snapshot a listener plays (falls back to the live
-// draft if the course was never published, so a link always plays something).
+// Public: the frozen published snapshot a listener plays. A course that was never published
+// falls back to the live draft only for whoever manages it (so its author can try it).
 coursesRouter.get(
   '/:id/published',
-  asyncHandler(async (req, res) => {
+  asyncHandler(async (req: AuthedRequest, res) => {
     const found = await Courses.getWithSnapshot(req.params.id);
-    if (!found) {
-      res.status(404).json({ success: false, error: 'Course not found' });
-      return;
-    }
-    const { course, snapshot: snap } = found;
+    if (!found) return void notFound(res);
+    const { snapshot: snap } = found;
+    const manages = canManageCourse(req.user, found.course.ownerId);
+    if (!snap && !manages) return void notFound(res);
+    const course = manages ? found.course : publicView(found.course);
     const data: PublishedCourse = snap
       ? {
           course: {
@@ -430,6 +449,9 @@ coursesRouter.post(
       res.status(429).json({ success: false, error: 'Too many requests' });
       return;
     }
+    // Only published walks are walked by the public; drafts take no reports.
+    const course = await Courses.getCourse(req.params.id);
+    if (!course?.publishedAt) return void notFound(res);
     await Courses.mergeAnalytics(req.params.id, parseAnalyticsReport(req.body));
     res.json({ success: true, data: { ok: true } });
   })
@@ -491,18 +513,18 @@ coursesRouter.post(
 
     const urlMap = new Map<string, string>();
     const writtenFiles: string[] = [];
-    for (const asset of bundle.assets) {
-      const name = randomUUID() + extForAsset(asset);
-      writeFileSync(join(UPLOAD_DIR, name), Buffer.from(asset.data, 'base64'));
-      writtenFiles.push(name);
-      urlMap.set(asset.url, `/uploads/${name}`);
-      if (asset.description || asset.kind) await Uploads.setMeta(name, asset.description ?? '', asset.kind ?? null);
-    }
-
-    // If any part fails mid-import, roll back so we don't leave a half-imported course
-    // and orphaned asset files behind. (Point delete cascades from the course row.)
+    // If any part fails mid-import (assets included), roll back so we don't leave a
+    // half-imported course and orphaned asset files behind. (Points cascade from the course.)
     let courseId: string | null = null;
     try {
+      for (const asset of bundle.assets) {
+        const name = randomUUID() + extForAsset(asset);
+        writtenFiles.push(name);
+        writeFileSync(join(UPLOAD_DIR, name), Buffer.from(asset.data, 'base64'));
+        urlMap.set(asset.url, `/uploads/${name}`);
+        if (asset.description || asset.kind) await Uploads.setMeta(name, asset.description ?? '', asset.kind ?? null);
+        await Uploads.claim(name, req.user!.id);
+      }
       const zones = rewriteZoneUrls(bundle.course.zones ?? [], urlMap);
       const { imageUrl } = bundle.course;
       const course = await Courses.createCourse(
@@ -530,6 +552,7 @@ coursesRouter.post(
       for (const name of writtenFiles) {
         try {
           rmSync(join(UPLOAD_DIR, name), { force: true });
+          await Uploads.deleteMeta(name);
         } catch {
           /* best-effort cleanup */
         }
@@ -541,14 +564,17 @@ coursesRouter.post(
 
 coursesRouter.get(
   '/:courseId/points',
-  asyncHandler(async (req, res) => {
-    const course = await Courses.getCourse(req.params.courseId);
-    if (!course) {
-      res.status(404).json({ success: false, error: 'Course not found' });
+  asyncHandler(async (req: AuthedRequest, res) => {
+    const found = await Courses.getWithSnapshot(req.params.courseId);
+    if (!found) return void notFound(res);
+    // The live draft points go to whoever manages the course; everyone else gets the published
+    // snapshot's points (unpublished edits stay private), and nothing of a draft.
+    if (canManageCourse(req.user, found.course.ownerId)) {
+      res.json({ success: true, data: await Points.listByCourse(req.params.courseId) });
       return;
     }
-    const data = await Points.listByCourse(req.params.courseId);
-    res.json({ success: true, data });
+    if (!found.snapshot) return void notFound(res);
+    res.json({ success: true, data: found.snapshot.points });
   })
 );
 

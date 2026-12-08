@@ -47,6 +47,9 @@ CREATE TABLE IF NOT EXISTS uploads (
 );
 
 ALTER TABLE uploads ADD COLUMN IF NOT EXISTS kind text;
+-- Who added a file (upload, generation, import). Only they — or an admin — may rename,
+-- replace or delete it. NULL = from before ownership was recorded: admins only.
+ALTER TABLE uploads ADD COLUMN IF NOT EXISTS owner_id uuid REFERENCES users(id) ON DELETE SET NULL;
 
 -- Migrate existing tables (columns added after the first release).
 ALTER TABLE audio_points

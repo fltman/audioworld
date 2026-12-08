@@ -30,12 +30,15 @@ async function main(): Promise<void> {
   // Behind Caddy (one hop): trust it so req.ip is the real client IP, which the
   // rate limiters key on. Without this every client shares Caddy's IP → one bucket.
   app.set('trust proxy', 1);
+  app.disable('x-powered-by');
   // Baseline security headers on every API/asset response (the SPA HTML is served by
   // Caddy). nosniff in particular stops a served upload from being MIME-sniffed as HTML.
   app.use((_req, res, next) => {
     res.setHeader('X-Content-Type-Options', 'nosniff');
     res.setHeader('X-Frame-Options', 'DENY');
     res.setHeader('Referrer-Policy', 'no-referrer');
+    // HTTPS only from here on (Caddy terminates TLS; plain HTTP just redirects).
+    res.setHeader('Strict-Transport-Security', 'max-age=31536000; includeSubDomains');
     next();
   });
   app.use(cors({ origin: CORS_ORIGIN }));

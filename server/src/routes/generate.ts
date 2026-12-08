@@ -75,7 +75,7 @@ generateRouter.post(
       durationSec = n;
     }
     const bytes = await generateSoundEffect(prompt, durationSec);
-    res.status(201).json({ success: true, data: await saveToLibrary(bytes, `SFX: ${prompt}`, 'sfx') });
+    res.status(201).json({ success: true, data: await saveToLibrary(bytes, `SFX: ${prompt}`, 'sfx', (req as AuthedRequest).user!.id) });
   })
 );
 
@@ -95,7 +95,7 @@ generateRouter.post(
     const modelId = TTS_MODELS.has(str(b.modelId)) ? str(b.modelId) : 'eleven_v4';
     const bytes = await generateTts(text, voiceId, modelId);
     const label = text.length > 60 ? `${text.slice(0, 60)}…` : text;
-    res.status(201).json({ success: true, data: await saveToLibrary(bytes, `TTS: ${label}`, 'voice') });
+    res.status(201).json({ success: true, data: await saveToLibrary(bytes, `TTS: ${label}`, 'voice', (req as AuthedRequest).user!.id) });
   })
 );
 

@@ -33,6 +33,11 @@ export async function findByEmailWithHash(email: string): Promise<UserRow | null
   return rows[0] ?? null;
 }
 
+/** Replace a user's password hash (e.g. re-hashed at a higher cost after login). */
+export async function setPasswordHash(id: string, hash: string): Promise<void> {
+  await pool.query('UPDATE users SET password_hash = $1 WHERE id = $2', [hash, id]);
+}
+
 export async function findById(id: string): Promise<User | null> {
   const { rows } = await pool.query<UserRow>('SELECT * FROM users WHERE id = $1', [id]);
   return rows[0] ? toUser(rows[0]) : null;

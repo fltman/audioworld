@@ -46,6 +46,27 @@ export async function setMeta(
   );
 }
 
+/** Record who added a file (keeps an owner already set). Upserts the metadata row. */
+export async function claim(filename: string, ownerId: string): Promise<void> {
+  await pool.query(
+    `INSERT INTO uploads (filename, owner_id) VALUES ($1, $2)
+     ON CONFLICT (filename) DO UPDATE SET owner_id = COALESCE(uploads.owner_id, EXCLUDED.owner_id)`,
+    [filename, ownerId]
+  );
+}
+
+/** Owner of each of the given files (null = unknown/legacy), keyed by filename. */
+export async function ownersOf(filenames: string[]): Promise<Map<string, string | null>> {
+  const map = new Map<string, string | null>();
+  if (filenames.length === 0) return map;
+  const { rows } = await pool.query<{ filename: string; owner_id: string | null }>(
+    'SELECT filename, owner_id FROM uploads WHERE filename = ANY($1)',
+    [filenames]
+  );
+  for (const r of rows) map.set(r.filename, r.owner_id);
+  return map;
+}
+
 /** Delete a clip's metadata row (the on-disk file is removed by the route). */
 export async function deleteMeta(filename: string): Promise<void> {
   await pool.query('DELETE FROM uploads WHERE filename = $1', [filename]);
@@ -97,7 +118,9 @@ export async function clipUsageCounts(): Promise<Map<string, number>> {
 
 /** Rewrite every reference to clip `from` → `to` across points (main audio, stops,
  *  variants), guide idle sounds and zone ambience. Returns the number of points changed. */
-export async function replaceClipUrl(from: string, to: string): Promise<number> {
+export async function replaceClipUrl(from: string, to: string, ownerId: string | null): Promise<number> {
+  // ownerId: limit the rewrite to that user's courses and guides (null = everywhere, admins).
+  const mine = ownerId != null;
   const client = await pool.connect();
   try {
     await client.query('BEGIN');
@@ -106,7 +129,12 @@ export async function replaceClipUrl(from: string, to: string): Promise<number> 
       id: string;
       audio_url: string | null;
       config: Record<string, unknown>;
-    }>('SELECT id, audio_url, config FROM audio_points');
+    }>(
+      mine
+        ? 'SELECT p.id, p.audio_url, p.config FROM audio_points p JOIN courses c ON c.id = p.course_id WHERE c.owner_id = $1'
+        : 'SELECT id, audio_url, config FROM audio_points',
+      mine ? [ownerId] : []
+    );
     let changed = 0;
     for (const p of pts) {
       let touched = false;
@@ -145,12 +173,15 @@ export async function replaceClipUrl(from: string, to: string): Promise<number> 
     }
 
     await client.query(
-      'UPDATE characters SET idle_sound_url = $1, updated_at = now() WHERE idle_sound_url = $2',
-      [to, from]
+      mine
+        ? 'UPDATE characters SET idle_sound_url = $1, updated_at = now() WHERE idle_sound_url = $2 AND owner_id = $3'
+        : 'UPDATE characters SET idle_sound_url = $1, updated_at = now() WHERE idle_sound_url = $2',
+      mine ? [to, from, ownerId] : [to, from]
     );
 
     const { rows: courses } = await client.query<{ id: string; zones: unknown }>(
-      'SELECT id, zones FROM courses'
+      mine ? 'SELECT id, zones FROM courses WHERE owner_id = $1' : 'SELECT id, zones FROM courses',
+      mine ? [ownerId] : []
     );
     for (const c of courses) {
       if (!Array.isArray(c.zones)) continue;

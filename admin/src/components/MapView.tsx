@@ -418,7 +418,7 @@ export default function MapView(props: Props) {
       });
       const noteHtml = w.note ? `<div class="scout-pop__note">${esc(w.note)}</div>` : '';
       const audioHtml = w.audioUrl
-        ? `<audio controls preload="none" src="${absoluteAudioUrl(w.audioUrl)}" style="width:220px"></audio>`
+        ? `<audio controls preload="none" src="${esc(absoluteAudioUrl(w.audioUrl))}" style="width:220px"></audio>`
         : '';
       const accHtml = w.accuracy != null ? `<div class="scout-pop__acc">±${Math.round(w.accuracy)} m</div>` : '';
       L.marker([w.lat, w.lng], { icon })

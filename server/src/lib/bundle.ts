@@ -50,7 +50,8 @@ const mimeForFile = (filename: string): string =>
 
 /** A safe file extension for an imported asset — from its mime, else its own name. */
 export function extForAsset(asset: CourseBundleAsset): string {
-  return EXT_BY_MIME[asset.mime] ?? MIME_BY_EXT[extname(asset.filename).toLowerCase()] ?? '.mp3';
+  const own = extname(asset.filename).toLowerCase();
+  return EXT_BY_MIME[asset.mime] ?? (Object.hasOwn(MIME_BY_EXT, own) ? own : '.mp3');
 }
 
 /** Every distinct `/uploads/...` clip a course references (points, localized variants,

@@ -5,6 +5,9 @@ import { asyncHandler } from '../lib/http';
 import { ValidationError } from '../lib/mapping';
 import { canManageCourse, requireRole, type AuthedRequest } from '../lib/auth';
 
+/** A file of ours under /uploads: a bare name, nothing that could break out of an attribute. */
+const UPLOAD_PATH = /^\/uploads\/[A-Za-z0-9._-]{1,180}$/;
+
 export const scoutsRouter = Router();
 
 // Scouting is an authoring activity — same roles as course authoring.
@@ -49,14 +52,11 @@ function parseWaypoint(body: unknown): ScoutWaypointInput {
   }
   const out: ScoutWaypointInput = { lat, lng };
   if (typeof b.note === 'string' && b.note.trim()) out.note = b.note.trim().slice(0, 2000);
-  if (typeof b.audioUrl === 'string' && b.audioUrl.startsWith('/uploads/')) {
-    out.audioUrl = b.audioUrl.slice(0, 200);
-  }
+  if (typeof b.audioUrl === 'string' && UPLOAD_PATH.test(b.audioUrl)) out.audioUrl = b.audioUrl;
   if (Array.isArray(b.photos)) {
     const photos = b.photos
-      .filter((p): p is string => typeof p === 'string' && p.startsWith('/uploads/'))
-      .slice(0, 8)
-      .map((p) => p.slice(0, 200));
+      .filter((p): p is string => typeof p === 'string' && UPLOAD_PATH.test(p))
+      .slice(0, 8);
     if (photos.length) out.photos = photos;
   }
   if (typeof b.accuracy === 'number' && Number.isFinite(b.accuracy)) {

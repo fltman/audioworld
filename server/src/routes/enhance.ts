@@ -3,7 +3,7 @@ import { Router } from 'express';
 import { asyncHandler } from '../lib/http';
 import { rateLimit } from '../lib/rateLimit';
 import { requireRole, type AuthedRequest } from '../lib/auth';
-import { setMeta } from '../models/upload';
+import { ownersOf, setMeta } from '../models/upload';
 import {
   OpenRouterError,
   describeClip,
@@ -64,7 +64,10 @@ enhanceRouter.post(
     const { description, kind } = await describeClip(url);
     // Persist the AI's name + classification onto the clip.
     const filename = url.replace(/^\/uploads\//, '');
-    if (basename(filename) === filename) await setMeta(filename, description, kind);
+    const user = (req as AuthedRequest).user;
+    const owner = (await ownersOf([filename])).get(filename) ?? null;
+    const mine = user?.role === 'admin' || (owner != null && owner === user?.id);
+    if (basename(filename) === filename && mine) await setMeta(filename, description, kind);
     res.json({ success: true, data: { description, kind } });
   })
 );

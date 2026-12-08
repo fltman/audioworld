@@ -19,6 +19,17 @@ export class ValidationError extends Error {
   }
 }
 
+/**
+ * An audio address a course may hold: one of our own files (/uploads/…) or an https link.
+ * Anything else (http:, javascript:, data:, another scheme) is refused — a published walk
+ * must not make listeners' phones call out to arbitrary hosts or schemes.
+ */
+export function checkAudioUrl(url: string, what: string): string {
+  const u = url.trim();
+  if (u === '' || u.startsWith('/uploads/') || /^https:\/\/[^\s]+$/i.test(u)) return u;
+  throw new ValidationError(`${what} must be an uploaded clip (/uploads/…) or an https:// link`);
+}
+
 /** Raw shape of an `audio_points` row as returned by pg. */
 export interface PointRow {
   id: string;
@@ -116,7 +127,7 @@ function parseVariants(value: unknown): LocalizedClip[] | null {
     out.push({
       lang: o.lang.trim(),
       kind: o.kind,
-      url: o.url.trim(),
+      url: checkAudioUrl(o.url, 'audio variant url'),
       ...(typeof o.title === 'string' ? { title: o.title } : {}),
     });
   }
@@ -152,6 +163,7 @@ export function pointInputToColumns(input: unknown, courseId: string): PointColu
   if (typeof audio.url !== 'string') {
     throw new ValidationError('audio.url must be a string');
   }
+  checkAudioUrl(audio.url, 'audio.url');
 
   let audioTags: string[] | null = null;
   if (Array.isArray(audio.tags)) {
@@ -395,7 +407,7 @@ function pathStops(value: unknown, pathLen: number): PathStop[] {
       }
       stop.audio = {
         kind: a.kind,
-        url: a.url,
+        url: checkAudioUrl(a.url, `stops[${i}].audio.url`),
         title: typeof a.title === 'string' ? a.title : undefined,
       };
     }

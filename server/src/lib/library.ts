@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import sharp from 'sharp';
 import type { ClipKind, UploadResult } from '@audioworld/shared';
 import { UPLOAD_DIR } from '../env';
-import { setMeta } from '../models/upload';
+import { claim, setMeta } from '../models/upload';
 import { ElevenError } from './eleven';
 
 /** Hard cap on a single generated file (defence-in-depth; real mp3s are far smaller). */
@@ -15,23 +15,30 @@ const MAX_IMAGE_WIDTH = 1600;
 
 /** Store a generated image as an upload, re-encoded as WebP: a cover the start page
  *  loads fast on a phone (a model's PNG is ~2 MB; this is a tenth of that). */
-export async function saveImage(bytes: Buffer): Promise<UploadResult> {
+export async function saveImage(bytes: Buffer, ownerId: string): Promise<UploadResult> {
   const webp = await sharp(bytes)
     .resize({ width: MAX_IMAGE_WIDTH, withoutEnlargement: true })
     .webp({ quality: 82 })
     .toBuffer();
   const filename = `${randomUUID()}.webp`;
   writeFileSync(join(UPLOAD_DIR, filename), webp);
+  await claim(filename, ownerId);
   return { url: `/uploads/${filename}`, filename, size: webp.length, mimetype: 'image/webp' };
 }
 
 /** Persist generated mp3 bytes into the sound library, exactly like an upload. */
-export async function saveToLibrary(bytes: Buffer, description: string, kind: ClipKind): Promise<UploadResult> {
+export async function saveToLibrary(
+  bytes: Buffer,
+  description: string,
+  kind: ClipKind,
+  ownerId: string
+): Promise<UploadResult> {
   if (bytes.length > MAX_GENERATED_BYTES) {
     throw new ElevenError('Generated audio was unexpectedly large', 502);
   }
   const filename = `${randomUUID()}.mp3`;
   writeFileSync(join(UPLOAD_DIR, filename), bytes);
   await setMeta(filename, description.slice(0, 200), kind);
+  await claim(filename, ownerId);
   return { url: `/uploads/${filename}`, filename, size: bytes.length, mimetype: 'audio/mpeg' };
 }

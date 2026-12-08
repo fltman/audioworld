@@ -15,7 +15,7 @@ import * as Characters from '../models/character';
 import { metaFor } from '../models/upload';
 import { saveImage, saveToLibrary } from './library';
 import { generateImage } from './openrouter';
-import { canManageCourse, type AuthUser } from './auth';
+import type { AuthUser } from './auth';
 import {
   designVoice,
   elevenConfigured,
@@ -34,6 +34,12 @@ export interface ToolContext {
   changed: Set<AssistantChange>;
   /** Paid generations so far this turn (capped): ElevenLabs audio, and images. */
   paid: { count: number; images: number };
+}
+
+/** The guides the assistant may use or change: the caller's own and the course owner's. */
+function guideInReach(ctx: ToolContext, ownerId: string | null | undefined): boolean {
+  // The course itself is one the caller manages (checked by the assistant route).
+  return ownerId != null && (ownerId === ctx.user.id || ownerId === ctx.course.ownerId);
 }
 
 /** Sent back to the model as the tool message (JSON); `summary` is also shown to the author. */
@@ -327,14 +333,14 @@ async function run(name: string, args: Record<string, unknown>, ctx: ToolContext
       let voiceId = text(args.voice_id, 120);
       if (args.guide_id) {
         const g = await Characters.getCharacter(String(args.guide_id));
-        if (!g) return fail('No such guide');
+        if (!g || !guideInReach(ctx, g.ownerId)) return fail('No such guide');
         if (!g.voiceId) return fail(`${g.name} has no voice yet`);
         voiceId = g.voiceId;
       }
       if (!voiceId) return fail('Give a guide_id or a voice_id');
       const blocked = payCheck(ctx);
       if (blocked) return blocked;
-      const clip = await saveToLibrary(await generateTts(line, voiceId, 'eleven_v4'), `TTS: ${label(line)}`, 'voice');
+      const clip = await saveToLibrary(await generateTts(line, voiceId, 'eleven_v4'), `TTS: ${label(line)}`, 'voice', ctx.user.id);
       ctx.changed.add('library');
       return { ok: true, summary: `Voiced “${label(line, 40)}”`, data: { url: clip.url } };
     }
@@ -345,7 +351,7 @@ async function run(name: string, args: Record<string, unknown>, ctx: ToolContext
       const dur = typeof args.duration_sec === 'number' ? Math.max(0.5, Math.min(22, args.duration_sec)) : undefined;
       const blocked = payCheck(ctx);
       if (blocked) return blocked;
-      const clip = await saveToLibrary(await generateSoundEffect(prompt, dur), `SFX: ${prompt}`, 'sfx');
+      const clip = await saveToLibrary(await generateSoundEffect(prompt, dur), `SFX: ${prompt}`, 'sfx', ctx.user.id);
       ctx.changed.add('library');
       return { ok: true, summary: `Generated the sound “${label(prompt, 40)}”`, data: { url: clip.url } };
     }
@@ -357,7 +363,7 @@ async function run(name: string, args: Record<string, unknown>, ctx: ToolContext
         return fail(`Image limit for one reply reached (${MAX_IMAGES_PER_TURN}); ask the author before making more.`);
       }
       ctx.paid.images += 1;
-      const image = await saveImage(await generateImage(prompt, '16:9'));
+      const image = await saveImage(await generateImage(prompt, '16:9'), ctx.user.id);
       let applied = false;
       if (args.set_as_cover === true) {
         const c = (await Courses.getCourse(ctx.course.id)) ?? ctx.course;
@@ -384,7 +390,7 @@ async function run(name: string, args: Record<string, unknown>, ctx: ToolContext
       const guideId = text(args.guide_id, 80);
       if (guideId) {
         const g = await Characters.getCharacter(guideId);
-        if (!g || !canManageCourse(ctx.user, g.ownerId)) return fail('No such guide');
+        if (!g || !guideInReach(ctx, g.ownerId)) return fail('No such guide');
       }
       const blocked = payCheck(ctx);
       if (blocked) return blocked;
@@ -425,7 +431,7 @@ async function run(name: string, args: Record<string, unknown>, ctx: ToolContext
 
     case 'update_guide': {
       const g = typeof args.id === 'string' ? await Characters.getCharacter(args.id) : null;
-      if (!g || !canManageCourse(ctx.user, g.ownerId)) return fail('No such guide');
+      if (!g || !guideInReach(ctx, g.ownerId)) return fail('No such guide');
       const ch = obj(args.changes);
       const idle = ch.idle_sound_url !== undefined ? text(ch.idle_sound_url, 200) : g.idleSoundUrl;
       const updated = await Characters.updateCharacter(g.id, {

@@ -5,11 +5,25 @@ import { Router } from 'express';
 import multer from 'multer';
 import type { UploadListItem, UploadResult } from '@audioworld/shared';
 import { UPLOAD_DIR } from '../env';
-import { requireRole } from '../lib/auth';
+import { requireRole, type AuthUser, type AuthedRequest } from '../lib/auth';
 import { asyncHandler } from '../lib/http';
-import { clipUsageCounts, deleteMeta, metaFor, replaceClipUrl, setDescription } from '../models/upload';
+import { claim, clipUsageCounts, deleteMeta, metaFor, ownersOf, replaceClipUrl, setDescription } from '../models/upload';
 
 export const uploadRouter = Router();
+
+/**
+ * The library is shared for reuse, but only whoever added a file (or an admin) may rename,
+ * replace or delete it — one author can't break another author's walks. Files from before
+ * ownership was recorded have no owner: admins only.
+ */
+async function mayModify(user: AuthUser | undefined, filename: string): Promise<boolean> {
+  if (!user) return false;
+  if (user.role === 'admin') return true;
+  const owner = (await ownersOf([filename])).get(filename) ?? null;
+  return owner != null && owner === user.id;
+}
+const notYours = (res: import('express').Response) =>
+  res.status(403).json({ success: false, error: 'Only whoever added this clip (or an admin) can change it' });
 
 // Only authors may upload audio.
 uploadRouter.use(requireRole('superuser', 'admin'));
@@ -108,7 +122,7 @@ uploadRouter.get(
 // crafted :filename can't write a row for (or read) anything outside the upload dir.
 uploadRouter.patch(
   '/:filename',
-  asyncHandler(async (req, res) => {
+  asyncHandler(async (req: AuthedRequest, res) => {
     const { filename } = req.params;
     // Must be a bare filename pointing at a real FILE in UPLOAD_DIR — this rejects
     // '.', '..' and subdirectory names (which existsSync alone would accept).
@@ -117,6 +131,7 @@ uploadRouter.patch(
       res.status(404).json({ success: false, error: 'Unknown upload' });
       return;
     }
+    if (!(await mayModify(req.user, filename))) return void notYours(res);
     const raw = (req.body as { description?: unknown } | undefined)?.description;
     const description = typeof raw === 'string' ? raw.trim() : '';
     await setDescription(filename, description);
@@ -135,7 +150,7 @@ function resolveUpload(filename: string): string | null {
 // when deleting a clip that's still in use. Both are bare filenames in UPLOAD_DIR.
 uploadRouter.post(
   '/replace',
-  asyncHandler(async (req, res) => {
+  asyncHandler(async (req: AuthedRequest, res) => {
     const b = (req.body ?? {}) as { from?: unknown; to?: unknown; deleteFrom?: unknown };
     if (typeof b.from !== 'string' || typeof b.to !== 'string') {
       res.status(400).json({ success: false, error: 'from and to filenames are required' });
@@ -145,9 +160,12 @@ uploadRouter.post(
       res.status(404).json({ success: false, error: 'Replacement clip not found' });
       return;
     }
-    const changed = await replaceClipUrl(`/uploads/${b.from}`, `/uploads/${b.to}`);
+    // An admin swaps the clip everywhere; an author only in their own walks and guides.
+    const user = req.user!;
+    const changed = await replaceClipUrl(`/uploads/${b.from}`, `/uploads/${b.to}`, user.role === 'admin' ? null : user.id);
     if (b.deleteFrom === true) {
       const full = resolveUpload(b.from);
+      if (full && !(await mayModify(user, b.from))) return void notYours(res);
       if (full) {
         unlinkSync(full);
         await deleteMeta(b.from);
@@ -161,13 +179,14 @@ uploadRouter.post(
 // audio url, which the pre-publish flight check flags — use /replace to reassign first.
 uploadRouter.delete(
   '/:filename',
-  asyncHandler(async (req, res) => {
+  asyncHandler(async (req: AuthedRequest, res) => {
     const { filename } = req.params;
     const full = resolveUpload(filename);
     if (!full) {
       res.status(404).json({ success: false, error: 'Unknown upload' });
       return;
     }
+    if (!(await mayModify(req.user, filename))) return void notYours(res);
     unlinkSync(full);
     await deleteMeta(filename);
     res.json({ success: true, data: { filename } });
@@ -191,7 +210,9 @@ uploadRouter.post('/', (req, res) => {
       size: req.file.size,
       mimetype: req.file.mimetype,
     };
-    res.status(201).json({ success: true, data });
+    claim(req.file.filename, (req as AuthedRequest).user!.id)
+      .then(() => res.status(201).json({ success: true, data }))
+      .catch(() => res.status(500).json({ success: false, error: 'Upload failed' }));
   });
 });
 
@@ -213,6 +234,8 @@ uploadRouter.post('/image', (req, res) => {
       size: req.file.size,
       mimetype: req.file.mimetype,
     };
-    res.status(201).json({ success: true, data });
+    claim(req.file.filename, (req as AuthedRequest).user!.id)
+      .then(() => res.status(201).json({ success: true, data }))
+      .catch(() => res.status(500).json({ success: false, error: 'Upload failed' }));
   });
 });

@@ -134,10 +134,13 @@ assistantRouter.post(
     if (chat) await Chats.saveChat(chat.id, { messages: history, personaId });
     else chat = await Chats.createChat({ courseId: course.id, userId: user.id, title: Chats.titleFrom(message), messages: history, personaId });
 
-    const [points, guides] = await Promise.all([
+    const [points, allGuides] = await Promise.all([
       Points.listByCourse(course.id),
       Characters.listCharacters(user.id, user.role === 'admin'),
     ]);
+    // Only the caller's own guides and the course owner's: an admin helping on someone's walk
+    // shouldn't hand the model (or a prompt injected into the course) every user's guides.
+    const guides = allGuides.filter((g) => g.ownerId === user.id || (g.ownerId != null && g.ownerId === course.ownerId));
     const persona = personaId ? (guides.find((g) => g.id === personaId) ?? null) : null;
     // What the author changed in the editor since the assistant last looked.
     const preface = chat.seen ? describeChanges(chat.seen, fingerprint(course, points, guides)) : null;
