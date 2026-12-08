@@ -97,6 +97,7 @@ export default function PublishBar({
           courseId={courseId}
           courseName={courseName}
           courseSlug={courseSlug}
+          published
           onClose={() => setSharing(false)}
         />
       )}

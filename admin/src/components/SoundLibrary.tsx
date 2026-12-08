@@ -105,7 +105,16 @@ function SoundCard({
     setError(null);
     try {
       if (replaceMode && replaceWith) {
-        await api.replaceClip(upload.filename, replaceWith, true);
+        const r = await api.replaceClip(upload.filename, replaceWith, true);
+        if (!r.deleted) {
+          // Swapped in the walks this user may edit, but something else still plays it.
+          setError(
+            `Replaced in ${r.changed} point(s). The clip was kept: another walk, a guide or a published version still uses it.`
+          );
+          setBusy(false);
+          onChanged();
+          return;
+        }
       } else {
         await api.deleteClip(upload.filename);
       }

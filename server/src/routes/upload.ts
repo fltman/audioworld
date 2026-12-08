@@ -7,7 +7,7 @@ import type { UploadListItem, UploadResult } from '@audioworld/shared';
 import { UPLOAD_DIR } from '../env';
 import { requireRole, type AuthUser, type AuthedRequest } from '../lib/auth';
 import { asyncHandler } from '../lib/http';
-import { claim, clipUsageCounts, deleteMeta, metaFor, ownersOf, replaceClipUrl, setDescription } from '../models/upload';
+import { claim, clipUsageCounts, deleteMeta, isClipPublished, isClipReferenced, metaFor, ownersOf, replaceClipUrl, setDescription } from '../models/upload';
 
 export const uploadRouter = Router();
 
@@ -161,17 +161,21 @@ uploadRouter.post(
       return;
     }
     // An admin swaps the clip everywhere; an author only in their own walks and guides.
+    // Check the right to delete BEFORE rewriting anything, so a refusal changes nothing.
     const user = req.user!;
-    const changed = await replaceClipUrl(`/uploads/${b.from}`, `/uploads/${b.to}`, user.role === 'admin' ? null : user.id);
-    if (b.deleteFrom === true) {
-      const full = resolveUpload(b.from);
-      if (full && !(await mayModify(user, b.from))) return void notYours(res);
-      if (full) {
-        unlinkSync(full);
-        await deleteMeta(b.from);
-      }
+    const full = b.deleteFrom === true ? resolveUpload(b.from) : null;
+    if (full && !(await mayModify(user, b.from))) return void notYours(res);
+    const fromUrl = `/uploads/${b.from}`;
+    const changed = await replaceClipUrl(fromUrl, `/uploads/${b.to}`, user.role === 'admin' ? null : user.id);
+    // Delete the old file only when nothing else plays it any more: another author's walk,
+    // a published version or a guide may still use it, and those weren't rewritten.
+    let deleted = false;
+    if (full && !(await isClipReferenced(fromUrl))) {
+      unlinkSync(full);
+      await deleteMeta(b.from);
+      deleted = true;
     }
-    res.json({ success: true, data: { changed } });
+    res.json({ success: true, data: { changed, deleted } });
   })
 );
 
@@ -187,6 +191,14 @@ uploadRouter.delete(
       return;
     }
     if (!(await mayModify(req.user, filename))) return void notYours(res);
+    // Deleting it would silence a live walk: listeners play the published snapshot.
+    if (await isClipPublished(`/uploads/${filename}`)) {
+      res.status(409).json({
+        success: false,
+        error: 'A published walk still plays this clip. Replace it there and publish again first.',
+      });
+      return;
+    }
     unlinkSync(full);
     await deleteMeta(filename);
     res.json({ success: true, data: { filename } });

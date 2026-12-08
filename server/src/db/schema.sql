@@ -124,3 +124,13 @@ CREATE TABLE IF NOT EXISTS assistant_chats (
   updated_at  timestamptz NOT NULL DEFAULT now()
 );
 CREATE INDEX IF NOT EXISTS assistant_chats_course_user_idx ON assistant_chats(course_id, user_id, updated_at DESC);
+
+-- Per-user daily counters for the paid AI endpoints, so the daily caps survive a restart
+-- (the per-minute limits stay in memory). One row per user, endpoint group and UTC day.
+CREATE TABLE IF NOT EXISTS usage_counters (
+  user_id  uuid NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  bucket   text NOT NULL,
+  day      date NOT NULL,
+  count    integer NOT NULL DEFAULT 0,
+  PRIMARY KEY (user_id, bucket, day)
+);

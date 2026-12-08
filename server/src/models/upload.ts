@@ -209,3 +209,57 @@ export async function replaceClipUrl(from: string, to: string, ownerId: string |
     client.release();
   }
 }
+
+/** True if anything still points at this clip: a point (audio, stops, variants), a zone,
+ *  a guide's idle sound or a published snapshot. Filenames are unique, so a text match on
+ *  the JSON is exact enough. Used before deleting a file an author replaced only in their
+ *  own walks — someone else's walk may still play it. */
+export async function isClipReferenced(url: string): Promise<boolean> {
+  const { rows } = await pool.query<{ used: boolean }>(
+    `SELECT EXISTS (SELECT 1 FROM audio_points WHERE audio_url = $1 OR config::text LIKE $2)
+         OR EXISTS (SELECT 1 FROM courses WHERE zones::text LIKE $2 OR published::text LIKE $2)
+         OR EXISTS (SELECT 1 FROM characters WHERE idle_sound_url = $1) AS used`,
+    [url, `%${url.replace(/[\\%_]/g, '\\$&')}"%`]
+  );
+  return rows[0].used;
+}
+
+/**
+ * Give files from before uploads had owners (owner_id was added 2026-12-08) an owner where
+ * it's unambiguous: the one author whose walks (points, zones, cover, published version) or
+ * guides use the file. Files used by several authors, or by nobody, stay admin-only.
+ * Idempotent; runs at startup and only looks at ownerless files. Returns how many it claimed.
+ */
+export async function backfillOwners(filenames: string[]): Promise<number> {
+  const owners = await ownersOf(filenames);
+  let claimed = 0;
+  for (const f of filenames) {
+    if (owners.get(f)) continue;
+    const url = `/uploads/${f}`;
+    const like = `%${url.replace(/[\\%_]/g, '\\$&')}"%`;
+    const { rows } = await pool.query<{ owner_id: string }>(
+      `SELECT DISTINCT c.owner_id FROM audio_points p JOIN courses c ON c.id = p.course_id
+         WHERE c.owner_id IS NOT NULL AND (p.audio_url = $1 OR p.config::text LIKE $2)
+       UNION
+       SELECT owner_id FROM courses
+         WHERE owner_id IS NOT NULL AND (image_url = $1 OR zones::text LIKE $2 OR published::text LIKE $2)
+       UNION
+       SELECT owner_id FROM characters WHERE owner_id IS NOT NULL AND idle_sound_url = $1`,
+      [url, like]
+    );
+    if (rows.length === 1) {
+      await claim(f, rows[0].owner_id);
+      claimed++;
+    }
+  }
+  return claimed;
+}
+
+/** True if a published walk still plays this clip (its frozen snapshot references it). */
+export async function isClipPublished(url: string): Promise<boolean> {
+  const { rows } = await pool.query<{ used: boolean }>(
+    'SELECT EXISTS (SELECT 1 FROM courses WHERE published::text LIKE $1) AS used',
+    [`%${url.replace(/[\\%_]/g, '\\$&')}"%`]
+  );
+  return rows[0].used;
+}

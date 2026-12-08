@@ -1,7 +1,7 @@
 import { Router } from 'express';
 import { asyncHandler } from '../lib/http';
 import { ValidationError } from '../lib/mapping';
-import { rateLimit } from '../lib/rateLimit';
+import { dailyQuota, rateLimit } from '../lib/rateLimit';
 import { requireRole, type AuthedRequest } from '../lib/auth';
 import { OpenRouterError, interpretPoi, openrouterConfigured } from '../lib/openrouter';
 
@@ -14,7 +14,7 @@ interpretRouter.use(requireRole('superuser', 'admin'));
 const byUser = (req: import('express').Request): string =>
   (req as AuthedRequest).user?.id ?? req.ip ?? 'anon';
 interpretRouter.use(rateLimit({ windowMs: 60_000, max: 20, key: byUser }));
-const dailyPaidLimit = rateLimit({ windowMs: 24 * 60 * 60 * 1000, max: 400, key: byUser });
+const dailyPaidLimit = dailyQuota('interpret', 400);
 
 const MAX_NOTE = 4000;
 const MAX_PHOTOS = 8;

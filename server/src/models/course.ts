@@ -82,8 +82,16 @@ interface CourseRow {
   updated_at: Date;
 }
 
+/** The published snapshot each loaded course came with (see snapshotFor). */
+const snapshots = new WeakMap<Course, PublishedSnapshot | null>();
+
+/** The published snapshot stored with a course this module loaded (null if never published). */
+export function snapshotFor(c: Course): PublishedSnapshot | null {
+  return snapshots.get(c) ?? null;
+}
+
 function rowToCourse(row: CourseRow): Course {
-  return {
+  const course: Course = {
     id: row.id,
     name: row.name,
     description: row.description ?? undefined,
@@ -101,6 +109,8 @@ function rowToCourse(row: CourseRow): Course {
     createdAt: row.created_at.toISOString(),
     updatedAt: row.updated_at.toISOString(),
   };
+  snapshots.set(course, row.published ?? null);
+  return course;
 }
 
 /** Freeze a playable snapshot as the published version. */

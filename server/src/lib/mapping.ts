@@ -10,6 +10,7 @@ import type {
   SyncMode,
 } from '@audioworld/shared';
 import { DEFAULT_PLAYBACK } from '@audioworld/shared';
+import { CORS_ORIGIN } from '../env';
 
 /** Thrown on bad client input; the error handler maps it to HTTP 400. */
 export class ValidationError extends Error {
@@ -25,9 +26,36 @@ export class ValidationError extends Error {
  * must not make listeners' phones call out to arbitrary hosts or schemes.
  */
 export function checkAudioUrl(url: string, what: string): string {
-  const u = url.trim();
+  let u = url.trim();
+  // The library's "copy URL" gives our own file's full address (http://localhost:3001/… in
+  // dev, https://<site>/… in prod): store it as the plain /uploads/ path it stands for.
+  const own = ownUploadPath(u);
+  if (own) u = own;
   if (u === '' || u.startsWith('/uploads/') || /^https:\/\/[^\s]+$/i.test(u)) return u;
   throw new ValidationError(`${what} must be an uploaded clip (/uploads/…) or an https:// link`);
+}
+
+/** `/uploads/<file>` if `u` is an absolute link to one of this server's own uploads. */
+function ownUploadPath(u: string): string | null {
+  let parsed: URL;
+  try {
+    parsed = new URL(u);
+  } catch {
+    return null;
+  }
+  if (!/^\/uploads\/[A-Za-z0-9._-]{1,180}$/.test(parsed.pathname) || parsed.search || parsed.hash) return null;
+  const host = parsed.hostname;
+  const site = CORS_ORIGIN !== '*' ? safeHost(CORS_ORIGIN) : null;
+  const local = host === 'localhost' || host === '127.0.0.1';
+  return local || (site != null && host === site) ? parsed.pathname : null;
+}
+
+function safeHost(origin: string): string | null {
+  try {
+    return new URL(origin).hostname;
+  } catch {
+    return null;
+  }
 }
 
 /** Raw shape of an `audio_points` row as returned by pg. */
@@ -163,7 +191,7 @@ export function pointInputToColumns(input: unknown, courseId: string): PointColu
   if (typeof audio.url !== 'string') {
     throw new ValidationError('audio.url must be a string');
   }
-  checkAudioUrl(audio.url, 'audio.url');
+  const audioUrl = checkAudioUrl(audio.url, 'audio.url');
 
   let audioTags: string[] | null = null;
   if (Array.isArray(audio.tags)) {
@@ -214,7 +242,7 @@ export function pointInputToColumns(input: unknown, courseId: string): PointColu
     name: body.name,
     type: pointType,
     audio_kind: audio.kind,
-    audio_url: audio.url.trim(),
+    audio_url: audioUrl,
     audio_title: typeof audio.title === 'string' ? audio.title : null,
     audio_description: typeof audio.description === 'string' ? audio.description : null,
     audio_tags: audioTags,

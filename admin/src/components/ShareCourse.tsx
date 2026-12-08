@@ -19,11 +19,13 @@ interface Props {
   courseName: string;
   /** The course's short address; the link falls back to `?course=<id>` without one. */
   courseSlug?: string;
+  /** Unpublished walks only open for their author (and admins), signed in on the same site. */
+  published: boolean;
   onClose: () => void;
 }
 
 /** A shareable deep-link + scannable QR code for one course. */
-export default function ShareCourse({ courseId, courseName, courseSlug, onClose }: Props) {
+export default function ShareCourse({ courseId, courseName, courseSlug, published, onClose }: Props) {
   const link = courseSlug ? `${clientBase()}/${courseSlug}` : `${clientBase()}/?course=${courseId}`;
   const [qr, setQr] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
@@ -65,6 +67,12 @@ export default function ShareCourse({ courseId, courseName, courseSlug, onClose 
           {copied ? 'Copied!' : 'Copy'}
         </button>
       </div>
+      {!published && (
+        <p className="hint">
+          Not published yet: the link only opens for you while you're signed in here. Publish the walk before
+          you share it.
+        </p>
+      )}
       {error && <div className="error">{error}</div>}
       {qr && (
         <div className="share__qr">

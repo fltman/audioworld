@@ -309,7 +309,8 @@ export async function runAssistant(opts: {
   const appended: AssistantMessage[] = [];
   const changed = new Set<AssistantChange>();
   const paid = { count: 0, images: 0 };
-  const ctx: Omit<ToolContext, 'toolCallId'> = { course: opts.course, user: opts.user, emit: opts.emit, changed, paid };
+  const guideIds = new Set(opts.guides.map((g) => g.id));
+  const ctx: Omit<ToolContext, 'toolCallId'> = { course: opts.course, user: opts.user, emit: opts.emit, changed, paid, guideIds };
 
   for (let step = 0; step < MAX_STEPS; step++) {
     const { content, toolCalls } = await streamStep(convo, (text) => opts.emit({ type: 'delta', text }), opts.signal);

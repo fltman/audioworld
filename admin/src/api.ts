@@ -214,7 +214,7 @@ export const api = {
     request<{ filename: string }>(`/api/upload/${encodeURIComponent(filename)}`, { method: 'DELETE' }),
   // Reassign every point/guide/zone using `from` to `to`, optionally deleting `from` after.
   replaceClip: (from: string, to: string, deleteFrom: boolean) =>
-    request<{ changed: number }>('/api/upload/replace', jsonBody('POST', { from, to, deleteFrom })),
+    request<{ changed: number; deleted: boolean }>('/api/upload/replace', jsonBody('POST', { from, to, deleteFrom })),
 
   // ElevenLabs generation — saved straight into the sound library. 503 if unconfigured.
   listVoices: () => request<ElevenVoice[]>('/api/generate/voices'),

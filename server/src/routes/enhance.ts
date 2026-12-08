@@ -1,7 +1,7 @@
 import { basename } from 'node:path';
 import { Router } from 'express';
 import { asyncHandler } from '../lib/http';
-import { rateLimit } from '../lib/rateLimit';
+import { dailyQuota, rateLimit } from '../lib/rateLimit';
 import { requireRole, type AuthedRequest } from '../lib/auth';
 import { ownersOf, setMeta } from '../models/upload';
 import {
@@ -19,7 +19,7 @@ enhanceRouter.use(requireRole('superuser', 'admin'));
 const byUser = (req: import('express').Request): string =>
   (req as AuthedRequest).user?.id ?? req.ip ?? 'anon';
 enhanceRouter.use(rateLimit({ windowMs: 60_000, max: 20, key: byUser }));
-const dailyPaidLimit = rateLimit({ windowMs: 24 * 60 * 60 * 1000, max: 400, key: byUser });
+const dailyPaidLimit = dailyQuota('enhance', 400);
 
 enhanceRouter.post(
   '/persona',
@@ -61,13 +61,15 @@ enhanceRouter.post(
     }
     const url = (req.body as { url?: unknown })?.url;
     if (typeof url !== 'string') throw new OpenRouterError('A clip "url" is required', 400);
-    const { description, kind } = await describeClip(url);
-    // Persist the AI's name + classification onto the clip.
+    // The AI's name + classification is saved onto the clip, so only someone who may rename
+    // it (its owner, or an admin) may ask — checked before spending any credits.
     const filename = url.replace(/^\/uploads\//, '');
     const user = (req as AuthedRequest).user;
     const owner = (await ownersOf([filename])).get(filename) ?? null;
     const mine = user?.role === 'admin' || (owner != null && owner === user?.id);
-    if (basename(filename) === filename && mine) await setMeta(filename, description, kind);
+    if (!mine) throw new OpenRouterError('Only the person who added this clip (or an admin) can rename it.', 403);
+    const { description, kind } = await describeClip(url);
+    if (basename(filename) === filename) await setMeta(filename, description, kind);
     res.json({ success: true, data: { description, kind } });
   })
 );

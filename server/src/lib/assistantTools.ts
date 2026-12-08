@@ -4,6 +4,7 @@ import type {
   AssistantChange,
   AssistantEvent,
   AudioPoint,
+  Character,
   Coordinates,
   Course,
   MapAnnotation,
@@ -34,12 +35,43 @@ export interface ToolContext {
   changed: Set<AssistantChange>;
   /** Paid generations so far this turn (capped): ElevenLabs audio, and images. */
   paid: { count: number; images: number };
+  /** Ids of the guides in reach this turn (see guidesInReach). */
+  guideIds: Set<string>;
 }
 
-/** The guides the assistant may use or change: the caller's own and the course owner's. */
-function guideInReach(ctx: ToolContext, ownerId: string | null | undefined): boolean {
-  // The course itself is one the caller manages (checked by the assistant route).
-  return ownerId != null && (ownerId === ctx.user.id || ownerId === ctx.course.ownerId);
+/** Every guide id a point in the course refers to (a path's guide, a stop's narrator). */
+function guideIdsUsedBy(points: AudioPoint[]): Set<string> {
+  const ids = new Set<string>();
+  const walk = (v: unknown): void => {
+    if (Array.isArray(v)) v.forEach(walk);
+    else if (v && typeof v === 'object') {
+      for (const [k, x] of Object.entries(v)) {
+        if (k === 'characterId' && typeof x === 'string') ids.add(x);
+        else walk(x);
+      }
+    }
+  };
+  walk(points);
+  return ids;
+}
+
+/**
+ * The guides the assistant may see, use or change on this course: the caller's own, the
+ * course owner's, ones the course's points already use, and old guides with no owner
+ * (only an admin lists those). Not every user's guides, so an admin helping on someone's
+ * walk doesn't hand the model (or a prompt injected into the course) everybody's personas.
+ */
+export function guidesInReach(all: Character[], user: AuthUser, course: Course, points: AudioPoint[]): Character[] {
+  const used = guideIdsUsedBy(points);
+  return all.filter(
+    (g) => g.ownerId == null || g.ownerId === user.id || g.ownerId === course.ownerId || used.has(g.id)
+  );
+}
+
+/** Whether a tool may use or change this guide (see guidesInReach). */
+function guideInReach(ctx: ToolContext, g: Character): boolean {
+  if (ctx.guideIds.has(g.id) || g.ownerId === ctx.user.id) return true;
+  return g.ownerId != null && g.ownerId === ctx.course.ownerId;
 }
 
 /** Sent back to the model as the tool message (JSON); `summary` is also shown to the author. */
@@ -333,7 +365,7 @@ async function run(name: string, args: Record<string, unknown>, ctx: ToolContext
       let voiceId = text(args.voice_id, 120);
       if (args.guide_id) {
         const g = await Characters.getCharacter(String(args.guide_id));
-        if (!g || !guideInReach(ctx, g.ownerId)) return fail('No such guide');
+        if (!g || !guideInReach(ctx, g)) return fail('No such guide');
         if (!g.voiceId) return fail(`${g.name} has no voice yet`);
         voiceId = g.voiceId;
       }
@@ -390,7 +422,7 @@ async function run(name: string, args: Record<string, unknown>, ctx: ToolContext
       const guideId = text(args.guide_id, 80);
       if (guideId) {
         const g = await Characters.getCharacter(guideId);
-        if (!g || !guideInReach(ctx, g.ownerId)) return fail('No such guide');
+        if (!g || !guideInReach(ctx, g)) return fail('No such guide');
       }
       const blocked = payCheck(ctx);
       if (blocked) return blocked;
@@ -431,7 +463,7 @@ async function run(name: string, args: Record<string, unknown>, ctx: ToolContext
 
     case 'update_guide': {
       const g = typeof args.id === 'string' ? await Characters.getCharacter(args.id) : null;
-      if (!g || !guideInReach(ctx, g.ownerId)) return fail('No such guide');
+      if (!g || !guideInReach(ctx, g)) return fail('No such guide');
       const ch = obj(args.changes);
       const idle = ch.idle_sound_url !== undefined ? text(ch.idle_sound_url, 200) : g.idleSoundUrl;
       const updated = await Characters.updateCharacter(g.id, {

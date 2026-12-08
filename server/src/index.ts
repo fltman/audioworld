@@ -1,8 +1,9 @@
-import { existsSync, mkdirSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync } from 'node:fs';
 import express from 'express';
 import cors from 'cors';
 import { CORS_ORIGIN, PORT, UPLOAD_DIR } from './env';
 import { applySchema } from './db/pool';
+import * as Uploads from './models/upload';
 import * as Courses from './models/course';
 import { coursesRouter } from './routes/courses';
 import { pointsRouter } from './routes/points';
@@ -25,6 +26,9 @@ async function main(): Promise<void> {
   // Courses created before short addresses existed get one derived from their name.
   const slugged = await Courses.ensureSlugs();
   if (slugged) console.log(`Gave ${slugged} course(s) a short address`);
+  // Files from before uploads had owners: hand each to the one author who uses it.
+  const owned = await Uploads.backfillOwners(readdirSync(UPLOAD_DIR).filter((f) => !f.startsWith('.')));
+  if (owned) console.log(`Gave ${owned} older file(s) an owner`);
 
   const app = express();
   // Behind Caddy (one hop): trust it so req.ip is the real client IP, which the

@@ -7,11 +7,12 @@ import * as Chats from '../models/assistantChat';
 import { describeChanges, fingerprint } from '../lib/courseChanges';
 import { asyncHandler } from '../lib/http';
 import { ValidationError } from '../lib/mapping';
-import { rateLimit } from '../lib/rateLimit';
+import { dailyQuota, rateLimit } from '../lib/rateLimit';
 import { canManageCourse, requireRole, type AuthedRequest } from '../lib/auth';
 import { OpenRouterError, openrouterConfigured } from '../lib/openrouter';
 import { ElevenError, createVoiceFromPreview, elevenConfigured } from '../lib/eleven';
 import { runAssistant, sanitizeHistory } from '../lib/assistant';
+import { guidesInReach } from '../lib/assistantTools';
 
 /**
  * The admin's AI assistant. Authoring-only and rate-limited per user: every reply spends
@@ -25,7 +26,7 @@ const byUser = (req: import('express').Request): string =>
 // is cheap, so it only gets a generous guard.
 assistantRouter.use(rateLimit({ windowMs: 60_000, max: 240, key: byUser }));
 const paidPerMinute = rateLimit({ windowMs: 60_000, max: 15, key: byUser });
-const dailyLimit = rateLimit({ windowMs: 24 * 60 * 60 * 1000, max: 400, key: byUser });
+const dailyLimit = dailyQuota('assistant', 400);
 
 /** The course, if the caller may manage it (else answers 404/403 and returns null). */
 async function manageableCourse(req: AuthedRequest, res: import('express').Response): Promise<Course | null> {
@@ -138,9 +139,7 @@ assistantRouter.post(
       Points.listByCourse(course.id),
       Characters.listCharacters(user.id, user.role === 'admin'),
     ]);
-    // Only the caller's own guides and the course owner's: an admin helping on someone's walk
-    // shouldn't hand the model (or a prompt injected into the course) every user's guides.
-    const guides = allGuides.filter((g) => g.ownerId === user.id || (g.ownerId != null && g.ownerId === course.ownerId));
+    const guides = guidesInReach(allGuides, user, course, points);
     const persona = personaId ? (guides.find((g) => g.id === personaId) ?? null) : null;
     // What the author changed in the editor since the assistant last looked.
     const preface = chat.seen ? describeChanges(chat.seen, fingerprint(course, points, guides)) : null;
@@ -175,7 +174,8 @@ assistantRouter.post(
       ]);
       await Chats.saveChat(chat.id, {
         messages: [...history, ...appended],
-        seen: fingerprint(c2 ?? course, p2, g2),
+        // Same guide filter as above, or the next turn would report other users' guides as changes.
+        seen: fingerprint(c2 ?? course, p2, guidesInReach(g2, user, c2 ?? course, p2)),
       });
     } catch (e) {
       if (!ac.signal.aborted) {

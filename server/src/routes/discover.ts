@@ -3,7 +3,7 @@ import type { BBox, PlaceCategory } from '@audioworld/shared';
 import { PLACE_CATEGORIES } from '@audioworld/shared';
 import { asyncHandler } from '../lib/http';
 import { ValidationError } from '../lib/mapping';
-import { rateLimit } from '../lib/rateLimit';
+import { dailyQuota, rateLimit } from '../lib/rateLimit';
 import { requireRole, type AuthedRequest } from '../lib/auth';
 import { DiscoverError, discoverPlaces } from '../lib/overpass';
 
@@ -15,7 +15,7 @@ discoverRouter.use(requireRole('superuser', 'admin'));
 const byUser = (req: import('express').Request): string =>
   (req as AuthedRequest).user?.id ?? req.ip ?? 'anon';
 discoverRouter.use(rateLimit({ windowMs: 60_000, max: 12, key: byUser }));
-discoverRouter.use(rateLimit({ windowMs: 24 * 60 * 60 * 1000, max: 400, key: byUser }));
+discoverRouter.use(dailyQuota('discover', 400));
 
 const VALID_CATEGORIES = new Set<string>(PLACE_CATEGORIES.map((c) => c.key));
 // Cap the search span (~0.25° ≈ 28 km N/S) so a query stays bounded + walkable.

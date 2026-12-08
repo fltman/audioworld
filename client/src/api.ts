@@ -16,7 +16,11 @@ export const API_URL =
   ((import.meta.env.VITE_API_URL as string | undefined) ?? 'http://localhost:3001').replace(/\/$/, '');
 
 async function get<T>(path: string): Promise<T> {
-  const res = await fetch(`${API_URL}${path}`);
+  // Listening is anonymous, but an author signed in here (scouting) or in the admin on the
+  // same site sends their login along, so they can open their own unpublished walk. A stale
+  // token is simply ignored by the server.
+  const token = scoutToken ?? localStorage.getItem(ADMIN_TOKEN_KEY);
+  const res = await fetch(`${API_URL}${path}`, token ? { headers: { Authorization: `Bearer ${token}` } } : undefined);
   const json = (await res.json()) as ApiResponse<T>;
   if (!json.success || json.data === undefined) {
     throw new Error(json.error || `Request failed (${res.status}): ${path}`);
@@ -27,6 +31,8 @@ async function get<T>(path: string): Promise<T> {
 // --- Author auth (only the scouting flow needs it; listening stays anonymous) ---
 
 const SCOUT_TOKEN_KEY = 'audioworld.scout.token';
+/** The admin's login, readable here when the admin is served from the same site (/admin/). */
+const ADMIN_TOKEN_KEY = 'audioworld.admin.token';
 let scoutToken: string | null = localStorage.getItem(SCOUT_TOKEN_KEY);
 
 export function getScoutToken(): string | null {

@@ -47,13 +47,29 @@ function publicView(c: Course): Course {
   return rest;
 }
 
+/** The course as it was published: the snapshot's name, texts, zones and route over the row. */
+function asPublished(c: Course, snap: PublishedSnapshot): Course {
+  return {
+    ...c,
+    name: snap.name,
+    description: snap.description,
+    imageUrl: snap.imageUrl,
+    showStartWayfinding: snap.showStartWayfinding,
+    eyesUp: snap.eyesUp,
+    zones: snap.zones,
+    route: snap.route,
+  };
+}
+
 /**
- * The course as this caller may see it: in full to whoever manages it, the public view of a
- * published course to everyone else, and nothing at all (null → 404) of someone else's draft.
+ * The course as this caller may see it: in full to whoever manages it, the published version
+ * (public view, so no unpublished edits) to everyone else, and nothing at all (null → 404)
+ * of someone else's draft.
  */
 function visibleTo(user: AuthUser | undefined, c: Course): Course | null {
   if (canManageCourse(user, c.ownerId)) return c;
-  return c.publishedAt ? publicView(c) : null;
+  const snap = Courses.snapshotFor(c);
+  return snap ? publicView(asPublished(c, snap)) : null;
 }
 
 const notFound = (res: import('express').Response) =>
@@ -422,20 +438,7 @@ coursesRouter.get(
     if (!snap && !manages) return void notFound(res);
     const course = manages ? found.course : publicView(found.course);
     const data: PublishedCourse = snap
-      ? {
-          course: {
-            ...course,
-            name: snap.name,
-            description: snap.description,
-            imageUrl: snap.imageUrl,
-            showStartWayfinding: snap.showStartWayfinding,
-            eyesUp: snap.eyesUp,
-            zones: snap.zones,
-            route: snap.route,
-          },
-          points: snap.points,
-          published: true,
-        }
+      ? { course: asPublished(course, snap), points: snap.points, published: true }
       : { course, points: await Points.listByCourse(req.params.id), published: false };
     res.json({ success: true, data });
   })

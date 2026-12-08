@@ -288,6 +288,7 @@ export default function CourseSettings({ course, onUpdate, onSaveSlug, onExport,
             courseId={course.id}
             courseName={course.name}
             courseSlug={course.slug}
+            published={!!course.publishedAt}
             onClose={() => setSharing(false)}
           />
         )}

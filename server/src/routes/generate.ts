@@ -1,7 +1,7 @@
 import { Router } from 'express';
 import { asyncHandler } from '../lib/http';
 import { ValidationError } from '../lib/mapping';
-import { rateLimit } from '../lib/rateLimit';
+import { dailyQuota, rateLimit } from '../lib/rateLimit';
 import { requireRole, type AuthedRequest } from '../lib/auth';
 import { saveToLibrary } from '../lib/library';
 import {
@@ -23,7 +23,7 @@ const byUser = (req: import('express').Request): string =>
   (req as AuthedRequest).user?.id ?? req.ip ?? 'anon';
 generateRouter.use(rateLimit({ windowMs: 60_000, max: 20, key: byUser }));
 // Bounds a single account's daily spend even at the sustained minute-rate.
-const dailyPaidLimit = rateLimit({ windowMs: 24 * 60 * 60 * 1000, max: 300, key: byUser });
+const dailyPaidLimit = dailyQuota('generate', 300);
 
 // eleven_v4 is the expressive default (ElevenLabs' current flagship); keep a small allowlist
 // so a client can't inject an arbitrary model id into the upstream call.
