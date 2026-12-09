@@ -65,6 +65,14 @@ export function Terms({ onBack }: { onBack: () => void }) {
           For an account we store your email address, a hashed password, your username and your content.
           We don&apos;t sell or share it. You can delete your account and everything in it yourself, under Account in the editor.
         </p>
+
+        <h2>Contact</h2>
+        <p>
+          Questions, complaints about a walk, copyright notices or requests about your data:{' '}
+          <a href="mailto:audioworld@bjarby.com">audioworld@bjarby.com</a>. To report a specific walk you
+          can also use <i>Report this walk</i> at the bottom of its start screen.
+        </p>
+        <p className="terms__updated">Last updated 9 December 2026.</p>
       </section>
 
       <button type="button" className="btn-test" onClick={onBack}>

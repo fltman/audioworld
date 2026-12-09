@@ -1287,3 +1287,12 @@ body {
   gap: 16px;
   align-items: center;
 }
+.terms__body a {
+  color: inherit;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.terms__updated {
+  font-size: 13px;
+  opacity: 0.6;
+}
