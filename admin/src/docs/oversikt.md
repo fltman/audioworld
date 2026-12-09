@@ -9,7 +9,21 @@ Admin öppnas med en inloggningsruta, **Sign in**.
 
 AudioWorld är i en sluten beta, så ett konto kräver en **inbjudningskod** från en administratör. Oftast får du en länk som öppnar registreringen med koden ifylld. Fyll i e-post, **användarnamn** (förslaget kommer från e-postadressen) och lösenord, kryssa i att du godkänner villkoren och klicka på **Register**. Kontot kan bygga rundor direkt. Se [Bjud in någon](#help/anvandare/bjud-in).
 
-Efter registreringen lägger du in dina egna AI-nycklar under fliken **Account**. Se [Egna AI-nycklar](#help/anvandare/ai-nycklar).
+Efter registreringen får du ett mejl med en länk för att **bekräfta din e-postadress**. Du kan bygga rundor direkt, men måste bekräfta adressen innan du kan publicera. Hittar du inte mejlet klickar du **Send it again** i den lila raden högst upp. Lägg sedan in dina egna AI-nycklar under fliken **Account**. Se [Egna AI-nycklar](#help/anvandare/ai-nycklar).
+
+### Glömt lösenordet {#glomt-losenord}
+
+Klicka **Forgot your password?** på inloggningssidan och skriv din e-post. Du får en länk som gäller i en timme. Där väljer du ett nytt lösenord (minst 10 tecken) och loggas in. Alla andra inloggningar, till exempel på en annan dator, loggas ut.
+
+## Ditt konto {#konto}
+
+Under fliken **Account** finns:
+
+- **Username** – första delen av dina rundors länkar. Se [Kort adress](#help/installningar/kort-adress).
+- **API keys** – dina egna nycklar till ElevenLabs och OpenRouter.
+- **Storage** – hur mycket av ditt lagringsutrymme som används.
+- **Password** – byt lösenord. Dina andra inloggningar loggas ut.
+- **Delete account** – raderar kontot, alla dina rundor (publicerade försvinner för besökarna), guider, scoutade platser, nycklar och filer du lagt upp. Skriv ditt lösenord och bekräfta. Det går inte att ångra. Ljudfiler som någon annans runda också använder ligger kvar.
 
 ## Roller {#roller}
 

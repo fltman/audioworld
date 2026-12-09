@@ -28,6 +28,7 @@ Den korta adressen är sista delen av länken till rundan. Länken består av di
 - Ändra i fältet och klicka på **Save**. Mellanslag blir bindestreck.
 - Tillåtet: små bokstäver a–z, siffror och enkla bindestreck, 2–40 tecken. Några ord är reserverade (till exempel `admin`, `api` och `scout`), och två av dina egna rundor kan inte ha samma adress. Andra författare kan använda samma korta adress, eftersom deras länkar börjar med deras eget användarnamn.
 - Ditt användarnamn ändrar du under fliken **Account**. Då flyttar alla dina rundor till den nya adressen, och gamla länkar slutar fungera.
+- Alla dina publicerade rundor listas på din författarsida, `…/anna`. Besökare kommer dit via **by anna** på rundans startsida.
 - Rundor som fanns innan användarnamnen infördes har kvar sin gamla korta länk (`…/kalmar-pa-fem-minuter`). Den leder vidare till den nya adressen.
 
 > [!WARNING]

@@ -4,10 +4,22 @@ import { usernameFromEmail, usernameProblem } from '@audioworld/shared';
 import { api, setToken } from '../api';
 import { clientBase } from './ShareCourse';
 
-export default function Login({ onAuthed }: { onAuthed: (user: User) => void }) {
-  const [mode, setMode] = useState<'login' | 'register'>(() =>
-    new URLSearchParams(window.location.search).get('invite') ? 'register' : 'login'
-  );
+type Mode = 'login' | 'register' | 'forgot' | 'reset';
+
+/** Drop one query parameter from the address bar (a used one-time link). */
+export function dropParam(name: string): void {
+  const url = new URL(window.location.href);
+  if (!url.searchParams.has(name)) return;
+  url.searchParams.delete(name);
+  window.history.replaceState(null, '', url.pathname + url.search + url.hash);
+}
+
+export default function Login({ onAuthed, notice }: { onAuthed: (user: User) => void; notice?: string | null }) {
+  const params = new URLSearchParams(window.location.search);
+  // A reset link (…/admin/?reset=<token>) opens on "choose a new password".
+  const [resetToken] = useState(() => params.get('reset'));
+  const [mode, setMode] = useState<Mode>(() => (resetToken ? 'reset' : params.get('invite') ? 'register' : 'login'));
+  const [info, setInfo] = useState<string | null>(null);
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [username, setUsername] = useState('');
@@ -18,15 +30,31 @@ export default function Login({ onAuthed }: { onAuthed: (user: User) => void }) 
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
+  const go = (m: Mode) => {
+    if (mode === 'reset') dropParam('reset');
+    setMode(m);
+    setError(null);
+    setInfo(null);
+  };
+
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
     setBusy(true);
     setError(null);
     try {
+      if (mode === 'forgot') {
+        const r = await api.forgotPassword(email);
+        setInfo(r.message);
+        setBusy(false);
+        return;
+      }
       const res =
         mode === 'login'
           ? await api.login(email, password)
-          : await api.register({ email, password, username, inviteCode, acceptTerms });
+          : mode === 'reset'
+            ? await api.resetPassword(resetToken ?? '', password)
+            : await api.register({ email, password, username, inviteCode, acceptTerms });
+      if (mode === 'reset') dropParam('reset');
       setToken(res.token);
       onAuthed(res.user);
     } catch (err) {
@@ -41,8 +69,23 @@ export default function Login({ onAuthed }: { onAuthed: (user: User) => void }) 
         <div className="brand" style={{ padding: 0 }}>
           AudioWorld<span>Admin</span>
         </div>
-        <h2>{mode === 'login' ? 'Sign in' : 'Create account'}</h2>
+        <h2>
+          {mode === 'login'
+            ? 'Sign in'
+            : mode === 'register'
+              ? 'Create account'
+              : mode === 'forgot'
+                ? 'Reset your password'
+                : 'Choose a new password'}
+        </h2>
+        {notice && <div className="login-notice">{notice}</div>}
+        {mode === 'forgot' && (
+          <p className="muted" style={{ fontSize: 13 }}>
+            Enter your email and we’ll send you a link to choose a new password.
+          </p>
+        )}
 
+        {mode !== 'reset' && (
         <label className="form-field">
           <span className="label">Email</span>
           <input
@@ -59,6 +102,7 @@ export default function Login({ onAuthed }: { onAuthed: (user: User) => void }) 
             required
           />
         </label>
+        )}
         {mode === 'register' && (
           <label className="form-field">
             <span className="label">Username</span>
@@ -80,17 +124,20 @@ export default function Login({ onAuthed }: { onAuthed: (user: User) => void }) 
             </span>
           </label>
         )}
-        <label className="form-field">
-          <span className="label">Password</span>
-          <input
-            className="input"
-            type="password"
-            autoComplete={mode === 'login' ? 'current-password' : 'new-password'}
-            value={password}
-            onChange={(e) => setPassword(e.currentTarget.value)}
-            required
-          />
-        </label>
+        {mode !== 'forgot' && (
+          <label className="form-field">
+            <span className="label">{mode === 'reset' ? 'New password' : 'Password'}</span>
+            <input
+              className="input"
+              type="password"
+              autoComplete={mode === 'login' ? 'current-password' : 'new-password'}
+              minLength={mode === 'login' ? undefined : 10}
+              value={password}
+              onChange={(e) => setPassword(e.currentTarget.value)}
+              required
+            />
+          </label>
+        )}
 
         {mode === 'register' && (
           <>
@@ -117,23 +164,32 @@ export default function Login({ onAuthed }: { onAuthed: (user: User) => void }) 
         )}
 
         {error && <div className="error">{error}</div>}
+        {info && <div className="login-notice">{info}</div>}
 
-        <button
-          type="submit"
-          className="btn btn-accent"
-          disabled={busy || (mode === 'register' && (!acceptTerms || !!usernameProblem(username)))}
-        >
-          {busy ? '…' : mode === 'login' ? 'Sign in' : 'Register'}
-        </button>
+        {!(mode === 'forgot' && info) && (
+          <button
+            type="submit"
+            className="btn btn-accent"
+            disabled={busy || (mode === 'register' && (!acceptTerms || !!usernameProblem(username)))}
+          >
+            {busy
+              ? '…'
+              : mode === 'login'
+                ? 'Sign in'
+                : mode === 'register'
+                  ? 'Register'
+                  : mode === 'forgot'
+                    ? 'Send reset link'
+                    : 'Save and sign in'}
+          </button>
+        )}
 
-        <button
-          type="button"
-          className="link-toggle"
-          onClick={() => {
-            setMode((m) => (m === 'login' ? 'register' : 'login'));
-            setError(null);
-          }}
-        >
+        {mode === 'login' && (
+          <button type="button" className="link-toggle" onClick={() => go('forgot')}>
+            Forgot your password?
+          </button>
+        )}
+        <button type="button" className="link-toggle" onClick={() => go(mode === 'login' ? 'register' : 'login')}>
           {mode === 'login' ? 'Need an account? Register' : 'Have an account? Sign in'}
         </button>
         {mode === 'register' && (

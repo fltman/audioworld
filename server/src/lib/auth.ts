@@ -3,7 +3,7 @@ import bcrypt from 'bcryptjs';
 import jwt from 'jsonwebtoken';
 import type { Role, User } from '@audioworld/shared';
 import { JWT_SECRET } from '../env';
-import { findById } from '../models/user';
+import { pool } from '../db/pool';
 
 export interface AuthUser {
   id: string;
@@ -40,7 +40,7 @@ export function signToken(user: User): string {
   });
 }
 
-function readToken(req: Request): AuthUser | null {
+function readToken(req: Request): (AuthUser & { iat: number }) | null {
   const header = req.headers.authorization;
   if (!header || !header.startsWith('Bearer ')) return null;
   try {
@@ -48,8 +48,9 @@ function readToken(req: Request): AuthUser | null {
       sub: string;
       email: string;
       role: Role;
+      iat: number;
     };
-    return { id: p.sub, email: p.email, role: p.role };
+    return { id: p.sub, email: p.email, role: p.role, iat: p.iat ?? 0 };
   } catch {
     return null;
   }
@@ -58,19 +59,37 @@ function readToken(req: Request): AuthUser | null {
 // The token only proves who you are; your role is read from the database (briefly cached),
 // so a demoted or removed account loses its rights at once, not when its token expires.
 const USER_TTL_MS = 30_000;
-const userCache = new Map<string, { user: AuthUser | null; at: number }>();
+interface CachedUser {
+  user: AuthUser;
+  /** Tokens issued (iat, seconds) before this are void: the password changed since. */
+  validFromSec: number;
+}
+const userCache = new Map<string, { user: CachedUser | null; at: number }>();
 
 /** Drop a user from the role cache (after a role change). */
 export function forgetUser(id: string): void {
   userCache.delete(id);
 }
 
-async function currentUser(id: string): Promise<AuthUser | null> {
+async function currentUser(id: string): Promise<CachedUser | null> {
   const hit = userCache.get(id);
   if (hit && Date.now() - hit.at < USER_TTL_MS) return hit.user;
-  const u = await findById(id);
-  // A suspended account is treated as signed out everywhere (within the cache window).
-  const user = u && !u.disabledAt ? { id: u.id, email: u.email, role: u.role } : null;
+  const { rows } = await pool.query<{
+    id: string;
+    email: string;
+    role: Role;
+    disabled_at: Date | null;
+    password_changed_at: Date | null;
+  }>('SELECT id, email, role, disabled_at, password_changed_at FROM users WHERE id = $1', [id]);
+  const u = rows[0];
+  // A suspended (or deleted) account is treated as signed out everywhere (within the cache window).
+  const user: CachedUser | null =
+    u && !u.disabled_at
+      ? {
+          user: { id: u.id, email: u.email, role: u.role },
+          validFromSec: u.password_changed_at ? Math.floor(u.password_changed_at.getTime() / 1000) : 0,
+        }
+      : null;
   if (userCache.size > 5000) userCache.clear();
   userCache.set(id, { user, at: Date.now() });
   return user;
@@ -83,7 +102,8 @@ export function attachUser(req: AuthedRequest, _res: Response, next: NextFunctio
   if (!t) return next();
   currentUser(t.id)
     .then((u) => {
-      if (u) req.user = u;
+      // A token from before the last password change (reset, or changed elsewhere) is void.
+      if (u && t.iat >= u.validFromSec) req.user = u.user;
       next();
     })
     .catch(next);

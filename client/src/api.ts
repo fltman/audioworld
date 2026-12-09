@@ -2,9 +2,11 @@ import type {
   AnalyticsReport,
   ApiResponse,
   AudioPoint,
+  AuthorProfile,
   AuthResult,
   Course,
   PublishedCourse,
+  ReportReason,
   ScoutSet,
   ScoutWaypointInput,
   UploadResult,
@@ -76,6 +78,20 @@ const jsonBody = (method: string, body: unknown): RequestInit => ({
   headers: { 'Content-Type': 'application/json' },
   body: JSON.stringify(body),
 });
+
+/** An author's page: their published walks. */
+export const getAuthor = (username: string) =>
+  get<AuthorProfile>(`/api/courses/by-user/${encodeURIComponent(username)}`);
+
+/** Report a published walk to the admins. */
+export async function reportCourse(
+  courseId: string,
+  report: { reason: ReportReason; details?: string; contact?: string }
+): Promise<void> {
+  const res = await fetch(`${API_URL}/api/courses/${courseId}/report`, jsonBody('POST', report));
+  const json = (await res.json().catch(() => ({}))) as ApiResponse<unknown>;
+  if (!res.ok || !json.success) throw new Error(json.error || 'Could not send the report — try again later.');
+}
 
 export async function scoutLogin(email: string, password: string): Promise<AuthResult> {
   const res = await fetch(`${API_URL}/api/auth/login`, jsonBody('POST', { email, password }));

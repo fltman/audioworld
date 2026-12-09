@@ -415,6 +415,32 @@ export interface User {
   disabledAt?: string | null;
   /** Per-user storage cap in MB; null = the site default (admins are unlimited). */
   storageQuotaMb?: number | null;
+  /** Has confirmed their email address (needed to publish). */
+  emailVerified?: boolean;
+}
+
+/** A listener's report about a published walk. */
+export type ReportReason = 'copyright' | 'offensive' | 'dangerous' | 'privacy' | 'other';
+
+/** A report as admins see it. */
+export interface CourseReport {
+  id: string;
+  courseId: string | null;
+  courseName: string | null;
+  coursePath: string | null;
+  coursePublished: boolean;
+  ownerUsername: string | null;
+  reason: ReportReason;
+  details: string | null;
+  contact: string | null;
+  createdAt: string;
+  resolvedAt: string | null;
+}
+
+/** A public author page: the author's published walks. */
+export interface AuthorProfile {
+  username: string;
+  courses: Course[];
 }
 
 /** AI providers an author can bring their own key for. */
@@ -438,6 +464,8 @@ export interface AccountInfo {
   /** Whether this server can store keys (it needs its encryption secret configured). */
   keysEnabled: boolean;
   storage: { usedBytes: number; quotaBytes: number | null };
+  /** Whether this server can send email (verification, password reset). */
+  mailEnabled: boolean;
 }
 
 /** An invite code for the closed beta (admin view). */

@@ -6,6 +6,8 @@ import { forgetUser, requireRole, type AuthedRequest } from '../lib/auth';
 import { forgetKeys } from '../lib/apiKeys';
 import * as Users from '../models/user';
 import * as Invites from '../models/invite';
+import * as Reports from '../models/report';
+import { deleteAccount, isLastAdmin } from '../lib/accounts';
 
 export const usersRouter = Router();
 
@@ -68,6 +70,40 @@ usersRouter.delete(
       return;
     }
     res.json({ success: true, data: { code: req.params.code } });
+  })
+);
+
+// Listener reports about walks.
+usersRouter.get(
+  '/reports/all',
+  asyncHandler(async (_req, res) => {
+    res.json({ success: true, data: await Reports.listReports() });
+  })
+);
+
+usersRouter.post(
+  '/reports/:id/resolve',
+  asyncHandler(async (req: AuthedRequest, res) => {
+    if (!(await Reports.resolveReport(req.params.id, req.user!.id))) {
+      res.status(404).json({ success: false, error: 'No such report' });
+      return;
+    }
+    res.json({ success: true, data: { id: req.params.id } });
+  })
+);
+
+// Delete an account and everything in it (an admin acting on a request or a ban).
+usersRouter.delete(
+  '/:id',
+  asyncHandler(async (req: AuthedRequest, res) => {
+    if (req.params.id === req.user!.id) throw new ValidationError('Delete your own account from the Account tab');
+    if (await isLastAdmin(req.params.id)) throw new ValidationError('That is the only admin');
+    const target = await Users.findById(req.params.id);
+    if (!target) {
+      res.status(404).json({ success: false, error: 'User not found' });
+      return;
+    }
+    res.json({ success: true, data: await deleteAccount(req.params.id) });
   })
 );
 

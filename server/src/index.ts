@@ -29,6 +29,8 @@ async function main(): Promise<void> {
   const slugged = await Courses.ensureSlugs();
   if (slugged) console.log(`Gave ${slugged} course(s) a short address`);
   // Accounts from before usernames get one from their email (they can change it).
+  const verified = await Users.verifyExistingAccounts();
+  if (verified) console.log(`Marked ${verified} existing account(s) as email-verified`);
   const named = await Users.ensureUsernames();
   if (named) console.log(`Gave ${named} account(s) a username`);
   // The switch to `<username>/<slug>` addresses: keep old links working (runs once).

@@ -5,7 +5,7 @@ import { CoursePicker } from './screens/CoursePicker';
 import { StartGate } from './screens/StartGate';
 import { Experience } from './screens/Experience';
 import { Scout } from './screens/Scout';
-import { getCourseByPath, getCourseBySlug } from './api';
+import { getAuthor, getCourseByPath, getCourseBySlug } from './api';
 import { Terms } from './screens/Terms';
 import type { ExperienceEngine } from './services/experience';
 
@@ -13,6 +13,7 @@ type Phase =
   | { name: 'picker'; notice?: string }
   | { name: 'resolving'; address: Address }
   | { name: 'terms' }
+  | { name: 'author'; username: string }
   | { name: 'gate'; courseId: string; course: Course | null }
   | { name: 'experience'; engine: ExperienceEngine; course: Course };
 
@@ -47,8 +48,8 @@ function initialPhase(): Phase {
 
 /** Keep the address bar on the open course's address (so it is the share link), or `/`.
  *  An old `/<slug>` link lands on the walk's current `/<username>/<slug>`. */
-function showAddress(course: Course | null): void {
-  const path = (course && coursePath(course)) ?? '/';
+function showAddress(course: Course | null | string): void {
+  const path = typeof course === 'string' ? course : ((course && coursePath(course)) ?? '/');
   try {
     window.history.replaceState(null, '', PREFER_SIM ? `${path}?sim=1` : path);
   } catch {
@@ -67,14 +68,23 @@ export default function App() {
   useEffect(() => {
     if (!resolving) return;
     let live = true;
-    const lookup = resolving.username
+    // `/<x>` is an old walk address, else an author's page.
+    const lookup: Promise<Course | { author: string }> = resolving.username
       ? getCourseByPath(resolving.username, resolving.slug)
-      : getCourseBySlug(resolving.slug);
+      : getCourseBySlug(resolving.slug).catch(async () => {
+          if (!isValidUsername(resolving.slug)) throw new Error('no such address');
+          const profile = await getAuthor(resolving.slug);
+          return { author: profile.username };
+        });
     lookup
-      .then((course) => {
+      .then((found) => {
         if (!live) return;
-        showAddress(course);
-        setPhase({ name: 'gate', courseId: course.id, course });
+        if ('author' in found) {
+          setPhase({ name: 'author', username: found.author });
+          return;
+        }
+        showAddress(found);
+        setPhase({ name: 'gate', courseId: found.id, course: found });
       })
       .catch(() => {
         if (!live) return;
@@ -108,9 +118,16 @@ export default function App() {
       );
 
     case 'picker':
+    case 'author':
       return (
         <CoursePicker
-          notice={phase.notice}
+          key={phase.name === 'author' ? phase.username : ''}
+          author={phase.name === 'author' ? phase.username : undefined}
+          onAllWalks={() => {
+            showAddress(null);
+            setPhase({ name: 'picker' });
+          }}
+          notice={phase.name === 'picker' ? phase.notice : undefined}
           onPick={(course) => {
             showAddress(course);
             setPhase({ name: 'gate', courseId: course.id, course });
@@ -128,6 +145,10 @@ export default function App() {
           onBack={() => {
             showAddress(null);
             setPhase({ name: 'picker' });
+          }}
+          onAuthor={(username) => {
+            showAddress(`/${username}`);
+            setPhase({ name: 'author', username });
           }}
         />
       );

@@ -1,7 +1,8 @@
 import { useEffect, useState } from 'react';
 import type { AccountInfo, ApiKeyProvider, ApiKeyStatus, User } from '@audioworld/shared';
 import { usernameProblem } from '@audioworld/shared';
-import { api } from '../api';
+import { api, setToken } from '../api';
+import ConfirmButton from './ConfirmButton';
 import { clientBase } from './ShareCourse';
 
 const PROVIDERS: Record<ApiKeyProvider, { name: string; what: string; where: string; url: string }> = {
@@ -108,7 +109,113 @@ function KeyRow({
 }
 
 /** Your account: username (your walks' address), your own AI keys, and your storage. */
-export default function AccountPanel({ onUser }: { onUser: (u: User) => void }) {
+/** Change your password (signs out your other sessions). */
+function PasswordSection({ onUser }: { onUser: (u: User) => void }) {
+  const [current, setCurrent] = useState('');
+  const [next, setNext] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [done, setDone] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const save = async () => {
+    setBusy(true);
+    setError(null);
+    try {
+      const r = await api.changePassword(current, next);
+      setToken(r.token);
+      onUser(r.user);
+      setCurrent('');
+      setNext('');
+      setDone(true);
+    } catch (e) {
+      setError(msg(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <section className="section">
+      <div className="section-title">Password</div>
+      <div className="field-row">
+        <input
+          className="input"
+          type="password"
+          autoComplete="current-password"
+          placeholder="Current password"
+          value={current}
+          onChange={(e) => {
+            setCurrent(e.currentTarget.value);
+            setDone(false);
+          }}
+        />
+        <input
+          className="input"
+          type="password"
+          autoComplete="new-password"
+          placeholder="New password (10+ characters)"
+          value={next}
+          onChange={(e) => {
+            setNext(e.currentTarget.value);
+            setDone(false);
+          }}
+        />
+        <button
+          type="button"
+          className="btn btn-accent small"
+          disabled={busy || !current || next.length < 10}
+          onClick={() => void save()}
+        >
+          Change
+        </button>
+      </div>
+      {done && <p className="muted">Password changed. You were signed out everywhere else.</p>}
+      {error && <div className="error">{error}</div>}
+    </section>
+  );
+}
+
+/** Delete your account and everything in it, after typing your password. */
+function DeleteSection({ isAdmin, onDeleted }: { isAdmin: boolean; onDeleted: () => void }) {
+  const [password, setPassword] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const del = async () => {
+    setBusy(true);
+    setError(null);
+    try {
+      await api.deleteAccount(password);
+      onDeleted();
+    } catch (e) {
+      setError(msg(e));
+      setBusy(false);
+    }
+  };
+  return (
+    <section className="section">
+      <div className="section-title">Delete account</div>
+      <p className="muted">
+        Deletes your account, all your walks (published ones disappear for listeners), your guides, scouting sets,
+        API keys and the files you added. This cannot be undone.
+        {isAdmin && ' As the only admin you must make someone else admin first.'}
+      </p>
+      <div className="field-row">
+        <input
+          className="input"
+          type="password"
+          autoComplete="current-password"
+          placeholder="Your password, to confirm"
+          value={password}
+          onChange={(e) => setPassword(e.currentTarget.value)}
+        />
+        <ConfirmButton className="btn btn-danger small" disabled={busy || !password} onConfirm={() => void del()}>
+          Delete my account
+        </ConfirmButton>
+      </div>
+      {error && <div className="error">{error}</div>}
+    </section>
+  );
+}
+
+export default function AccountPanel({ onUser, onDeleted }: { onUser: (u: User) => void; onDeleted: () => void }) {
   const [info, setInfo] = useState<AccountInfo | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [username, setUsername] = useState('');
@@ -153,7 +260,10 @@ export default function AccountPanel({ onUser }: { onUser: (u: User) => void }) 
     <div className="account-page">
       <section className="section">
         <div className="section-title">Your account</div>
-        <p className="muted">{info.user.email}</p>
+        <p className="muted">
+          {info.user.email}
+          {info.user.emailVerified === false && ' · not confirmed yet'}
+        </p>
         <label className="form-field">
           <span className="label">Username</span>
           <div className="field-row">
@@ -217,6 +327,9 @@ export default function AccountPanel({ onUser }: { onUser: (u: User) => void }) 
           </>
         )}
       </section>
+
+      <PasswordSection onUser={(u) => { setInfo({ ...info, user: u }); onUser(u); }} />
+      <DeleteSection isAdmin={info.user.role === 'admin'} onDeleted={onDeleted} />
     </div>
   );
 }

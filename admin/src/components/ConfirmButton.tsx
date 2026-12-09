@@ -12,6 +12,7 @@ interface Props {
   /** Ghost button label once armed. */
   cancelLabel?: string;
   title?: string;
+  disabled?: boolean;
 }
 
 /**
@@ -26,12 +27,13 @@ export default function ConfirmButton({
   confirmLabel = 'Yes, delete',
   cancelLabel = 'Cancel',
   title,
+  disabled,
 }: Props) {
   const [armed, setArmed] = useState(false);
 
   if (!armed) {
     return (
-      <button type="button" className={className} title={title} onClick={() => setArmed(true)}>
+      <button type="button" className={className} title={title} disabled={disabled} onClick={() => setArmed(true)}>
         {children}
       </button>
     );

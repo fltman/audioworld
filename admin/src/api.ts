@@ -1,4 +1,5 @@
 import type {
+  CourseReport,
   AccountInfo,
   ApiKeyProvider,
   ApiResponse,
@@ -132,7 +133,23 @@ export const api = {
   deleteApiKey: (provider: ApiKeyProvider) =>
     request<AccountInfo>(`/api/auth/keys/${provider}`, { method: 'DELETE' }),
 
+  // Email confirmation, password reset/change, deleting your account.
+  verifyEmail: (token: string) => request<User>('/api/auth/verify', jsonBody('POST', { token })),
+  resendVerification: () => request<{ sent: boolean; verified: boolean }>('/api/auth/verify/resend', { method: 'POST' }),
+  forgotPassword: (email: string) => request<{ message: string }>('/api/auth/forgot', jsonBody('POST', { email })),
+  resetPassword: (token: string, password: string) =>
+    request<AuthResult>('/api/auth/reset', jsonBody('POST', { token, password })),
+  changePassword: (current: string, next: string) =>
+    request<AuthResult>('/api/auth/password', jsonBody('POST', { current, next })),
+  deleteAccount: (password: string) =>
+    request<{ courses: number; filesRemoved: number; filesKept: number }>('/api/auth/me', jsonBody('DELETE', { password })),
+
   listUsers: () => request<User[]>('/api/users'),
+  /** Admin: delete someone's account and everything in it. */
+  deleteUser: (id: string) =>
+    request<{ courses: number; filesRemoved: number; filesKept: number }>(`/api/users/${id}`, { method: 'DELETE' }),
+  listReports: () => request<CourseReport[]>('/api/users/reports/all'),
+  resolveReport: (id: string) => request<{ id: string }>(`/api/users/reports/${id}/resolve`, { method: 'POST' }),
   setUserRole: (id: string, role: Role) =>
     request<User>(`/api/users/${id}/role`, jsonBody('PATCH', { role })),
   /** Admin: suspend/restore, allow the site's AI keys, set a storage cap (null = default). */

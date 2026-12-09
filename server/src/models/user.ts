@@ -12,6 +12,8 @@ export interface UserRow {
   disabled_at: Date | null;
   terms_accepted_at: Date | null;
   storage_quota_mb: number | null;
+  email_verified_at: Date | null;
+  password_changed_at: Date | null;
   created_at: Date;
 }
 
@@ -25,7 +27,50 @@ export function toUser(r: UserRow): User {
     houseKeys: r.house_keys,
     disabledAt: r.disabled_at ? r.disabled_at.toISOString() : null,
     storageQuotaMb: r.storage_quota_mb,
+    emailVerified: r.email_verified_at != null,
   };
+}
+
+/** When the password last changed (tokens issued before it are void), or null. */
+export async function passwordChangedAt(id: string): Promise<Date | null> {
+  const { rows } = await pool.query<{ password_changed_at: Date | null }>(
+    'SELECT password_changed_at FROM users WHERE id = $1',
+    [id]
+  );
+  return rows[0]?.password_changed_at ?? null;
+}
+
+/** Set a new password the user chose (reset or change): signs out every other session. */
+export async function changePassword(id: string, hash: string): Promise<User | null> {
+  const { rows } = await pool.query<UserRow>(
+    'UPDATE users SET password_hash = $1, password_changed_at = now() WHERE id = $2 RETURNING *',
+    [hash, id]
+  );
+  return rows[0] ? toUser(rows[0]) : null;
+}
+
+export async function markEmailVerified(id: string): Promise<User | null> {
+  const { rows } = await pool.query<UserRow>(
+    'UPDATE users SET email_verified_at = COALESCE(email_verified_at, now()) WHERE id = $1 RETURNING *',
+    [id]
+  );
+  return rows[0] ? toUser(rows[0]) : null;
+}
+
+/** One-off: accounts from before verification existed count as verified. */
+export async function verifyExistingAccounts(): Promise<number> {
+  const { rowCount: first } = await pool.query(
+    `INSERT INTO app_migrations (name) VALUES ('verify-existing-accounts') ON CONFLICT DO NOTHING`
+  );
+  if (!first) return 0;
+  const { rowCount } = await pool.query('UPDATE users SET email_verified_at = created_at WHERE email_verified_at IS NULL');
+  return rowCount ?? 0;
+}
+
+/** Whether a username would shadow an old site-wide walk address (`<site>/<slug>`). */
+export async function clashesWithLegacySlug(username: string): Promise<boolean> {
+  const { rows } = await pool.query('SELECT 1 FROM courses WHERE legacy_slug = $1', [username]);
+  return rows.length > 0;
 }
 
 /** A username clash (unique index), surfaced as 409. */

@@ -6,6 +6,10 @@ import { deleteKey, keyStatus, PROVIDERS, saveKey } from '../lib/apiKeys';
 import { secretsEnabled } from '../lib/secrets';
 import { quotaBytes, usedBytes } from '../lib/storage';
 import { consumeInvite } from '../models/invite';
+import { consumeToken, issueToken } from '../models/emailToken';
+import { mailConfigured, sendMail } from '../lib/mail';
+import { deleteAccount, isLastAdmin } from '../lib/accounts';
+import { ADMIN_URL } from '../env';
 import { asyncHandler } from '../lib/http';
 import { ValidationError } from '../lib/mapping';
 import { rateLimit } from '../lib/rateLimit';
@@ -70,7 +74,9 @@ authRouter.post(
     if (await Users.findByEmailWithHash(email)) {
       throw new ValidationError('An account with that email already exists');
     }
-    if (await Users.usernameInUse(username)) throw Users.usernameTaken();
+    if ((await Users.usernameInUse(username)) || (await Users.clashesWithLegacySlug(username))) {
+      throw Users.usernameTaken();
+    }
     const hash = await hashPassword(password);
     const client = await pool.connect();
     let user;
@@ -91,9 +97,27 @@ authRouter.post(
     } finally {
       client.release();
     }
+    void sendVerification(user.id, user.email, user.username);
     res.status(201).json({ success: true, data: { token: signToken(user), user } });
   })
 );
+
+/** Email a fresh "confirm your address" link. */
+async function sendVerification(userId: string, email: string, username: string | null): Promise<boolean> {
+  const token = await issueToken(userId, 'verify');
+  return sendMail({
+    to: email,
+    subject: 'Confirm your email for AudioWorld',
+    text: [
+      `Hi${username ? ` ${username}` : ''},`,
+      '',
+      'Confirm your email address to be able to publish walks on AudioWorld:',
+      `${ADMIN_URL}/?verify=${token}`,
+      '',
+      'The link works for 3 days. If you did not create an account, ignore this email.',
+    ].join('\n'),
+  });
+}
 
 authRouter.post(
   '/login',
@@ -136,7 +160,13 @@ async function accountInfo(req: AuthedRequest): Promise<AccountInfo | null> {
   const user = await Users.findById(me.id);
   if (!user) return null;
   const [keys, used, quota] = await Promise.all([keyStatus(me), usedBytes(me.id), quotaBytes(me)]);
-  return { user, keys, keysEnabled: secretsEnabled(), storage: { usedBytes: used, quotaBytes: quota } };
+  return {
+    user,
+    keys,
+    keysEnabled: secretsEnabled(),
+    storage: { usedBytes: used, quotaBytes: quota },
+    mailEnabled: mailConfigured(),
+  };
 }
 
 authRouter.get(
@@ -157,7 +187,9 @@ authRouter.patch(
     const b = (req.body ?? {}) as Record<string, unknown>;
     if (b.username === undefined) throw new ValidationError('Nothing to change');
     const username = readUsername(b.username);
-    if (await Users.usernameInUse(username, req.user!.id)) throw Users.usernameTaken();
+    if ((await Users.usernameInUse(username, req.user!.id)) || (await Users.clashesWithLegacySlug(username))) {
+      throw Users.usernameTaken();
+    }
     const user = await Users.setUsername(req.user!.id, username);
     forgetUser(req.user!.id);
     res.json({ success: true, data: user });
@@ -191,5 +223,118 @@ authRouter.delete(
   asyncHandler(async (req: AuthedRequest, res) => {
     await deleteKey(req.user!.id, readProvider(req.params.provider));
     res.json({ success: true, data: await accountInfo(req) });
+  })
+);
+
+// Confirm an email address from the link in the verification mail.
+authRouter.post(
+  '/verify',
+  authLimiter,
+  asyncHandler(async (req, res) => {
+    const userId = await consumeToken(String((req.body as { token?: unknown })?.token ?? ''), 'verify');
+    if (!userId) throw new ValidationError('That confirmation link has expired or was already used.');
+    const user = await Users.markEmailVerified(userId);
+    res.json({ success: true, data: user });
+  })
+);
+
+// Send the confirmation mail again (signed in).
+authRouter.post(
+  '/verify/resend',
+  requireAuth,
+  authLimiter,
+  asyncHandler(async (req: AuthedRequest, res) => {
+    const user = await Users.findById(req.user!.id);
+    if (!user) return void res.status(401).json({ success: false, error: 'Account not found' });
+    if (user.emailVerified) return void res.json({ success: true, data: { sent: false, verified: true } });
+    const sent = await sendVerification(user.id, user.email, user.username);
+    res.json({ success: true, data: { sent, verified: false } });
+  })
+);
+
+// Ask for a password reset link. Always the same answer, so it can't be used to find out
+// which emails have accounts.
+const forgotLimiter = rateLimit({ windowMs: 60 * 60_000, max: 5 });
+authRouter.post(
+  '/forgot',
+  forgotLimiter,
+  asyncHandler(async (req, res) => {
+    const email = typeof (req.body as { email?: unknown })?.email === 'string' ? (req.body as { email: string }).email.trim() : '';
+    if (!email.includes('@')) throw new ValidationError('A valid email is required');
+    const row = await Users.findByEmailWithHash(email);
+    if (row && !row.disabled_at) {
+      const token = await issueToken(row.id, 'reset');
+      void sendMail({
+        to: row.email,
+        subject: 'Reset your AudioWorld password',
+        text: [
+          'Someone (hopefully you) asked to reset the password for your AudioWorld account.',
+          '',
+          'Choose a new password here:',
+          `${ADMIN_URL}/?reset=${token}`,
+          '',
+          'The link works for one hour. If you did not ask for this, ignore this email — your password stays the same.',
+        ].join('\n'),
+      });
+    }
+    res.json({
+      success: true,
+      data: { message: 'If that email has an account, a reset link is on its way. Check your inbox (and spam).' },
+    });
+  })
+);
+
+// Set a new password from a reset link; signs in, and signs out every other session.
+authRouter.post(
+  '/reset',
+  authLimiter,
+  asyncHandler(async (req, res) => {
+    const b = (req.body ?? {}) as { token?: unknown; password?: unknown };
+    const password = typeof b.password === 'string' ? b.password : '';
+    if (password.length < MIN_PASSWORD) throw new ValidationError(`Password must be at least ${MIN_PASSWORD} characters`);
+    const userId = await consumeToken(String(b.token ?? ''), 'reset');
+    if (!userId) throw new ValidationError('That reset link has expired or was already used. Ask for a new one.');
+    const user = await Users.changePassword(userId, await hashPassword(password));
+    if (!user || user.disabledAt) throw new ValidationError('This account cannot be used.');
+    // Clicking the link proves the address too.
+    const verified = (await Users.markEmailVerified(userId)) ?? user;
+    forgetUser(userId);
+    res.json({ success: true, data: { token: signToken(verified), user: verified } });
+  })
+);
+
+// Change your password (signed in, knowing the current one). Other sessions are signed out.
+authRouter.post(
+  '/password',
+  requireAuth,
+  authLimiter,
+  asyncHandler(async (req: AuthedRequest, res) => {
+    const b = (req.body ?? {}) as { current?: unknown; next?: unknown };
+    const next = typeof b.next === 'string' ? b.next : '';
+    if (next.length < MIN_PASSWORD) throw new ValidationError(`Password must be at least ${MIN_PASSWORD} characters`);
+    const row = await Users.findByEmailWithHash(req.user!.email);
+    if (!row || row.id !== req.user!.id || !(await verifyPassword(String(b.current ?? ''), row.password_hash))) {
+      throw new ValidationError('Your current password is not right');
+    }
+    const user = await Users.changePassword(row.id, await hashPassword(next));
+    forgetUser(row.id);
+    res.json({ success: true, data: { token: signToken(user!), user } });
+  })
+);
+
+// Delete your own account and everything in it. Needs the password, as a deliberate step.
+authRouter.delete(
+  '/me',
+  requireAuth,
+  authLimiter,
+  asyncHandler(async (req: AuthedRequest, res) => {
+    const password = String((req.body as { password?: unknown })?.password ?? '');
+    const row = await Users.findByEmailWithHash(req.user!.email);
+    if (!row || row.id !== req.user!.id || !(await verifyPassword(password, row.password_hash))) {
+      throw new ValidationError('Your password is not right');
+    }
+    if (await isLastAdmin(row.id)) throw new ValidationError('You are the only admin — make someone else admin first.');
+    const result = await deleteAccount(row.id);
+    res.json({ success: true, data: result });
   })
 );

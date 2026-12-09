@@ -27,7 +27,8 @@ import PointForm from './components/PointForm';
 import PointList from './components/PointList';
 import PreviewPanel from './components/PreviewPanel';
 import MapView from './components/MapView';
-import Login from './components/Login';
+import Login, { dropParam } from './components/Login';
+import VerifyBanner from './components/VerifyBanner';
 import UsersPanel from './components/UsersPanel';
 import AccountPanel from './components/AccountPanel';
 import SoundLibrary from './components/SoundLibrary';
@@ -86,6 +87,8 @@ type Tool = 'assistant' | 'zones' | 'route' | 'discover' | 'scout' | 'analytics'
 
 export default function App() {
   const [user, setUser] = useState<User | null>(null);
+  /** A one-off message after following an email link (confirmed / expired). */
+  const [authNotice, setAuthNotice] = useState<string | null>(null);
   const [authReady, setAuthReady] = useState(false);
   const [workTab, setWorkTab] = useState<WorkTab>('courses');
   // The help is open while the address is a `#help/…` link — so "?" buttons, shared links
@@ -186,6 +189,20 @@ export default function App() {
   // Validate any stored token on load.
   useEffect(() => {
     (async () => {
+      const params = new URLSearchParams(window.location.search);
+      // A confirmation link (…/admin/?verify=<token>) works signed in or not.
+      const verify = params.get('verify');
+      if (verify) {
+        dropParam('verify');
+        try {
+          await api.verifyEmail(verify);
+          setAuthNotice('Thanks — your email is confirmed. You can publish walks now.');
+        } catch (e) {
+          setAuthNotice(e instanceof Error ? e.message : 'That confirmation link did not work.');
+        }
+      }
+      // A password-reset link is for whoever owns the mailbox: start signed out.
+      if (params.get('reset')) setToken(null);
       if (!getToken()) {
         setAuthReady(true);
         return;
@@ -884,7 +901,7 @@ export default function App() {
       </div>
     );
   }
-  if (!user) return <Login onAuthed={setUser} />;
+  if (!user) return <Login onAuthed={setUser} notice={authNotice} />;
   if (user.role === 'basic') {
     return (
       <div className="login">
@@ -1011,6 +1028,8 @@ export default function App() {
         </div>
       </header>
 
+      <VerifyBanner user={user} notice={authNotice} onDismissNotice={() => setAuthNotice(null)} />
+
       {error && (
         <div className="banner">
           <span>{error}</span>
@@ -1023,7 +1042,7 @@ export default function App() {
       <div className="workspace">
         {workTab === 'account' ? (
           <div className={`workspace-panel${helpOpen ? ' is-hidden' : ''}`}>
-            <AccountPanel onUser={setUser} />
+            <AccountPanel onUser={setUser} onDeleted={logout} />
           </div>
         ) : workTab === 'users' && user.role === 'admin' ? (
           <div className={`workspace-panel${helpOpen ? ' is-hidden' : ''}`}>

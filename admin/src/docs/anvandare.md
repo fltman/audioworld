@@ -34,11 +34,23 @@ Admins använder sajtens egna nycklar. Kryssa i **Site AI keys** på någons kor
 
 Varje författare har ett tak för uppladdade och genererade filer (standard 500 MB). Skriv ett annat antal MB i rutan på kortet för att ändra det, eller töm rutan för att gå tillbaka till standard. Admins har inget tak.
 
+## Anmälningar {#anmalningar}
+
+Besökare kan anmäla en publicerad runda med **Report this walk** längst ner på rundans startsida: farlig väg, stötande innehåll, upphovsrätt, privat information eller annat, med en valfri beskrivning och kontaktadress. Alla admins får ett mejl.
+
+Anmälningarna listas under **Reports** på fliken Users, öppna först:
+
+- **Open walk ↗** öppnar rundan som en besökare ser den.
+- **Unpublish** tar ner rundan. Utkastet finns kvar hos författaren.
+- **Mark handled** markerar anmälan som hanterad; den visas sedan gråad.
+
 ## Stänga av ett konto {#stang-av}
 
 **Suspend** stänger av kontot: personen kan inte logga in, och hens publicerade rundor försvinner för besökarna. Rundorna finns kvar och kommer tillbaka med **Restore**.
 
 Vill du bara ta ner en enskild runda öppnar du den och klickar **Unpublish** i publiceringsraden.
+
+**Delete** på kortet raderar kontot för gott, med alla rundor, guider och filer. Använd det när någon ber om att bli raderad och inte kan göra det själv, eller vid upprepade brott mot villkoren. Det går inte att ångra.
 
 ## Ändra roll {#ge-roll}
 

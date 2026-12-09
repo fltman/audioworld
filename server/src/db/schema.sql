@@ -181,3 +181,34 @@ CREATE TABLE IF NOT EXISTS invite_codes (
   revoked_at  timestamptz,
   created_at  timestamptz NOT NULL DEFAULT now()
 );
+
+-- Phase 2: a verified email (needed to publish; existing accounts are marked verified once),
+-- and when the password last changed (tokens issued before that stop working).
+ALTER TABLE users
+  ADD COLUMN IF NOT EXISTS email_verified_at timestamptz,
+  ADD COLUMN IF NOT EXISTS password_changed_at timestamptz;
+
+-- One-time links sent by email (verify the address, reset the password). Only a SHA-256 of
+-- the token is stored, so a database leak can't be turned into working links.
+CREATE TABLE IF NOT EXISTS email_tokens (
+  token_hash  text PRIMARY KEY,
+  user_id     uuid NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  purpose     text NOT NULL CHECK (purpose IN ('verify','reset')),
+  expires_at  timestamptz NOT NULL,
+  used_at     timestamptz,
+  created_at  timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS email_tokens_user_idx ON email_tokens(user_id, purpose);
+
+-- Listener reports about a published walk (copyright, offensive, dangerous…), for admins.
+CREATE TABLE IF NOT EXISTS reports (
+  id           uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  course_id    uuid REFERENCES courses(id) ON DELETE CASCADE,
+  reason       text NOT NULL CHECK (reason IN ('copyright','offensive','dangerous','privacy','other')),
+  details      text,
+  contact      text,
+  created_at   timestamptz NOT NULL DEFAULT now(),
+  resolved_at  timestamptz,
+  resolved_by  uuid REFERENCES users(id) ON DELETE SET NULL
+);
+CREATE INDEX IF NOT EXISTS reports_open_idx ON reports(created_at DESC) WHERE resolved_at IS NULL;

@@ -81,3 +81,25 @@ export const API_KEYS_SECRET: string | null = (() => {
 
 /** Storage each author may use for uploads and generated files, unless set per user (MB). */
 export const DEFAULT_STORAGE_QUOTA_MB = Math.max(1, Number(process.env.DEFAULT_STORAGE_QUOTA_MB ?? 500) || 500);
+
+/**
+ * The public site (listener app) and the admin, for links in emails. Default from
+ * CORS_ORIGIN in production (the admin lives under /admin there); local dev ports otherwise.
+ */
+const SITE_FROM_CORS = /^https?:\/\//.test(process.env.CORS_ORIGIN ?? '') ? process.env.CORS_ORIGIN! : '';
+export const APP_URL = (process.env.APP_URL || SITE_FROM_CORS || 'http://localhost:5174').replace(/\/$/, '');
+export const ADMIN_URL = (process.env.ADMIN_URL || (SITE_FROM_CORS ? `${SITE_FROM_CORS}/admin` : 'http://localhost:5175')).replace(/\/$/, '');
+
+/**
+ * Outgoing email over SMTP (any provider: Resend, Postmark, Brevo, …). Without SMTP_HOST
+ * nothing is sent: in dev the message (with its link) is printed to the log instead.
+ */
+export const SMTP = {
+  host: process.env.SMTP_HOST ?? '',
+  port: Number(process.env.SMTP_PORT ?? 587) || 587,
+  user: process.env.SMTP_USER ?? '',
+  pass: process.env.SMTP_PASS ?? '',
+  /** e.g. "AudioWorld <noreply@bjarby.com>" — must be a sender the provider has verified. */
+  from: process.env.MAIL_FROM ?? 'AudioWorld <noreply@localhost>',
+};
+export const IS_PRODUCTION = IS_PROD;

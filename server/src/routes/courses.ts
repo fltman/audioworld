@@ -15,10 +15,15 @@ import type {
   PublishedSnapshot,
   ReverbCharacter,
 } from '@audioworld/shared';
-import { flightCheck, isValidSlug, isValidUsername, MAX_SLUG_LENGTH } from '@audioworld/shared';
+import { coursePath, flightCheck, isValidSlug, isValidUsername, MAX_SLUG_LENGTH } from '@audioworld/shared';
 import * as Courses from '../models/course';
 import * as Points from '../models/point';
 import * as Uploads from '../models/upload';
+import * as Users from '../models/user';
+import * as Reports from '../models/report';
+import { sendMail } from '../lib/mail';
+import { rateLimit } from '../lib/rateLimit';
+import { ADMIN_URL, APP_URL } from '../env';
 import { checkAudioUrl, ValidationError } from '../lib/mapping';
 import { asyncHandler } from '../lib/http';
 import { assertRoom } from '../lib/storage';
@@ -367,6 +372,56 @@ coursesRouter.get(
   })
 );
 
+// Public: an author's page — their published walks.
+coursesRouter.get(
+  '/by-user/:username',
+  asyncHandler(async (req: AuthedRequest, res) => {
+    const username = req.params.username.toLowerCase();
+    if (!isValidUsername(username)) return void notFound(res);
+    const all = await Courses.listByUsername(username);
+    if (!all) return void notFound(res);
+    const courses = all.map((c) => visibleTo(undefined, c)).filter((c): c is Course => c !== null);
+    res.json({ success: true, data: { username, courses } });
+  })
+);
+
+// Public: report a published walk to the admins (copyright, offensive, dangerous …).
+const reportLimiter = rateLimit({ windowMs: 60 * 60_000, max: 5 });
+coursesRouter.post(
+  '/:id/report',
+  reportLimiter,
+  asyncHandler(async (req: AuthedRequest, res) => {
+    const found = await Courses.getWithSnapshot(req.params.id);
+    if (!found?.snapshot) return void notFound(res);
+    const b = (req.body ?? {}) as { reason?: unknown; details?: unknown; contact?: unknown };
+    if (!Reports.REPORT_REASONS.includes(b.reason as never)) throw new ValidationError('Pick a reason');
+    const details = typeof b.details === 'string' ? b.details.trim().slice(0, 2000) || null : null;
+    const contact = typeof b.contact === 'string' ? b.contact.trim().slice(0, 200) || null : null;
+    const reason = b.reason as import('@audioworld/shared').ReportReason;
+    await Reports.createReport(found.course.id, { reason, details, contact });
+    // Tell the admins (best effort; the report is stored either way).
+    const path = coursePath(found.course);
+    void Reports.adminEmails().then((to) =>
+      Promise.all(
+        to.map((email) =>
+          sendMail({
+            to: email,
+            subject: `AudioWorld: a walk was reported (${reason})`,
+            text: [
+              `"${found.course.name}" was reported: ${reason}.`,
+              path ? `${APP_URL}${path}` : '',
+              details ? `\n${details}` : '',
+              contact ? `\nReporter contact: ${contact}` : '',
+              `\nReview it in the admin: ${ADMIN_URL}/ → Users → Reports`,
+            ].join('\n'),
+          })
+        )
+      )
+    );
+    res.status(201).json({ success: true, data: { received: true } });
+  })
+);
+
 // Take a walk off the air (its author, or an admin moderating). The draft is kept and can
 // be published again.
 coursesRouter.post(
@@ -430,6 +485,14 @@ coursesRouter.post(
   asyncHandler(async (req: AuthedRequest, res) => {
     const course = await loadManageable(req, res);
     if (!course) return;
+    // Outside authors confirm their email before they can put a walk in front of the public.
+    if (req.user!.role !== 'admin' && !(await Users.findById(req.user!.id))?.emailVerified) {
+      res.status(403).json({
+        success: false,
+        error: 'Confirm your email address before publishing — see the link we sent you (Account → resend).',
+      });
+      return;
+    }
     const points = await Points.listByCourse(course.id);
     const issues = flightCheck(points, course.zones);
     if (issues.some((i) => i.severity === 'error')) {

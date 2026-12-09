@@ -171,6 +171,16 @@ export async function getByLegacySlug(slug: string): Promise<Course | null> {
   return rows[0] ? rowToCourse(rows[0]) : null;
 }
 
+/** All courses of the author with this username (null if there is no such author). */
+export async function listByUsername(username: string): Promise<Course[] | null> {
+  const { rows: who } = await pool.query('SELECT 1 FROM users WHERE username = $1 AND disabled_at IS NULL', [username]);
+  if (!who.length) return null;
+  const { rows } = await pool.query<CourseRow>(`${SELECT_COURSE} WHERE u.username = $1 ORDER BY c.created_at ASC`, [
+    username,
+  ]);
+  return rows.map(rowToCourse);
+}
+
 /** The course at `<site>/<username>/<slug>`, or null. */
 export async function getByPath(username: string, slug: string): Promise<Course | null> {
   const { rows } = await pool.query<CourseRow>(`${SELECT_COURSE} WHERE u.username = $1 AND c.slug = $2`, [

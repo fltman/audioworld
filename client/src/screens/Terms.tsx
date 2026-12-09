@@ -63,7 +63,7 @@ export function Terms({ onBack }: { onBack: () => void }) {
         <h2>Your data</h2>
         <p>
           For an account we store your email address, a hashed password, your username and your content.
-          We don&apos;t sell or share it. To have your account and content deleted, ask the site admin.
+          We don&apos;t sell or share it. You can delete your account and everything in it yourself, under Account in the editor.
         </p>
       </section>
 

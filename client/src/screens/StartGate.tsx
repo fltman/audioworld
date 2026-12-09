@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
-import type { AudioPoint, Coordinates, Course } from '@audioworld/shared';
+import type { AudioPoint, Coordinates, Course, ReportReason } from '@audioworld/shared';
 import { anchorOf, pathLength } from '@audioworld/shared';
-import { absoluteAudioUrl, getPublished } from '../api';
+import { absoluteAudioUrl, getPublished, reportCourse } from '../api';
 import { ExperienceEngine, type RunSnapshot } from '../services/experience';
 import { clearRun, readResumable, runKey } from '../services/runStore';
 import { isSecureEnough } from '../services/geolocation';
@@ -24,13 +24,16 @@ interface StartGateProps {
   preferSim: boolean;
   onReady: (engine: ExperienceEngine, sim: boolean, course: Course) => void;
   onBack: () => void;
+  /** Open the author's page. */
+  onAuthor?: (username: string) => void;
 }
 
 /**
  * The gate exists to capture a real user gesture: only from here may we create the
  * AudioContext, request the compass permission and start geolocation.
  */
-export function StartGate({ courseId, course: initialCourse, preferSim, onReady, onBack }: StartGateProps) {
+export function StartGate({ courseId, course: initialCourse, preferSim, onReady, onBack, onAuthor }: StartGateProps) {
+  const [reporting, setReporting] = useState(false);
   const [course, setCourse] = useState<Course | null>(initialCourse);
   const [points, setPoints] = useState<AudioPoint[] | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -147,6 +150,21 @@ export function StartGate({ courseId, course: initialCourse, preferSim, onReady,
             <h1 className="gate-title">
               {course?.name ?? (loadFailed ? 'Couldn’t load this walk' : 'Loading…')}
             </h1>
+            {course?.ownerUsername && (
+              <p className="gate-by">
+                by{' '}
+                <a
+                  href={`/${course.ownerUsername}`}
+                  onClick={(e) => {
+                    if (!onAuthor) return;
+                    e.preventDefault();
+                    onAuthor(course.ownerUsername!);
+                  }}
+                >
+                  {course.ownerUsername}
+                </a>
+              </p>
+            )}
             {stats && (
               <ul className="gate-facts">
                 {stats.meters >= 50 && <li>{distanceLabel(stats.meters)}</li>}
@@ -260,6 +278,18 @@ export function StartGate({ courseId, course: initialCourse, preferSim, onReady,
             Location and compass need HTTPS (or localhost). Audio still works.
           </div>
         )}
+
+        {course && (
+          <div className="gate-report">
+            {reporting ? (
+              <ReportForm courseId={course.id} onClose={() => setReporting(false)} />
+            ) : (
+              <button type="button" className="linkish" onClick={() => setReporting(true)}>
+                Report this walk
+              </button>
+            )}
+          </div>
+        )}
       </main>
 
       {course && (
@@ -292,6 +322,92 @@ export function StartGate({ courseId, course: initialCourse, preferSim, onReady,
         </footer>
       )}
     </div>
+  );
+}
+
+const REASONS: { value: ReportReason; label: string }[] = [
+  { value: 'dangerous', label: 'It leads somewhere unsafe' },
+  { value: 'offensive', label: 'Offensive or hateful' },
+  { value: 'copyright', label: 'Uses my work without permission' },
+  { value: 'privacy', label: 'Shares private information' },
+  { value: 'other', label: 'Something else' },
+];
+
+/** Tell the admins about a problem with this walk. */
+function ReportForm({ courseId, onClose }: { courseId: string; onClose: () => void }) {
+  const [reason, setReason] = useState<ReportReason | ''>('');
+  const [details, setDetails] = useState('');
+  const [contact, setContact] = useState('');
+  const [state, setState] = useState<'idle' | 'sending' | 'sent'>('idle');
+  const [err, setErr] = useState<string | null>(null);
+
+  if (state === 'sent') {
+    return (
+      <div className="gate-card report-form">
+        <p className="gate-text">Thanks — the AudioWorld team will take a look.</p>
+        <button type="button" className="linkish" onClick={onClose}>
+          Close
+        </button>
+      </div>
+    );
+  }
+  return (
+    <form
+      className="gate-card report-form"
+      onSubmit={(e) => {
+        e.preventDefault();
+        if (!reason) return;
+        setState('sending');
+        setErr(null);
+        reportCourse(courseId, { reason, details: details.trim() || undefined, contact: contact.trim() || undefined })
+          .then(() => setState('sent'))
+          .catch((x: unknown) => {
+            setErr(x instanceof Error ? x.message : 'Could not send the report.');
+            setState('idle');
+          });
+      }}
+    >
+      <h2 className="gate-card__title">Report this walk</h2>
+      <fieldset className="report-form__reasons">
+        {REASONS.map((r) => (
+          <label key={r.value}>
+            <input
+              type="radio"
+              name="reason"
+              value={r.value}
+              checked={reason === r.value}
+              onChange={() => setReason(r.value)}
+            />{' '}
+            {r.label}
+          </label>
+        ))}
+      </fieldset>
+      <textarea
+        className="report-form__input"
+        rows={3}
+        maxLength={2000}
+        placeholder="What is wrong? Which sound or place? (optional)"
+        value={details}
+        onChange={(e) => setDetails(e.target.value)}
+      />
+      <input
+        className="report-form__input"
+        type="text"
+        maxLength={200}
+        placeholder="Your email, if you want an answer (optional)"
+        value={contact}
+        onChange={(e) => setContact(e.target.value)}
+      />
+      {err && <p className="report-form__error">{err}</p>}
+      <div className="report-form__actions">
+        <button type="submit" className="btn-test" disabled={!reason || state === 'sending'}>
+          {state === 'sending' ? 'Sending…' : 'Send report'}
+        </button>
+        <button type="button" className="linkish" onClick={onClose}>
+          Cancel
+        </button>
+      </div>
+    </form>
   );
 }
 

@@ -1,8 +1,9 @@
 import { useEffect, useMemo, useState } from 'react';
-import type { InviteCode, Role, User } from '@audioworld/shared';
+import type { CourseReport, InviteCode, Role, User } from '@audioworld/shared';
 import { api } from '../api';
 import HelpLink from './HelpLink';
 import ConfirmButton from './ConfirmButton';
+import { clientBase } from './ShareCourse';
 
 const ROLES: Role[] = ['basic', 'superuser', 'admin'];
 const ROLE_CLASS: Record<Role, string> = {
@@ -59,6 +60,16 @@ export default function UsersPanel({ me }: { me: User }) {
     try {
       const updated = await api.updateUser(id, patch);
       setUsers((prev) => prev.map((u) => (u.id === updated.id ? updated : u)));
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    }
+  };
+
+  const deleteUser = async (id: string) => {
+    setError(null);
+    try {
+      await api.deleteUser(id);
+      setUsers((prev) => prev.filter((u) => u.id !== id));
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
     }
@@ -177,6 +188,15 @@ export default function UsersPanel({ me }: { me: User }) {
                             Suspend
                           </ConfirmButton>
                         ))}
+                      {!isMe && (
+                        <ConfirmButton
+                          confirmLabel="Yes, delete everything"
+                          title="Delete the account, its walks, guides and files. Cannot be undone."
+                          onConfirm={() => void deleteUser(u.id)}
+                        >
+                          Delete
+                        </ConfirmButton>
+                      )}
                     </div>
                   )}
                 </div>
@@ -204,8 +224,86 @@ export default function UsersPanel({ me }: { me: User }) {
         users · <b>basic</b> has no access yet. Suspending hides an author&apos;s walks from listeners.
       </p>
 
+      <ReportsSection />
       <InvitesSection />
     </section>
+  );
+}
+
+const REASON_LABEL: Record<CourseReport['reason'], string> = {
+  dangerous: 'Unsafe route',
+  offensive: 'Offensive',
+  copyright: 'Copyright',
+  privacy: 'Privacy',
+  other: 'Other',
+};
+
+/** Listener reports about published walks: open them, unpublish, mark handled. */
+function ReportsSection() {
+  const [reports, setReports] = useState<CourseReport[] | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const load = () =>
+    api
+      .listReports()
+      .then(setReports)
+      .catch((e) => setError(e instanceof Error ? e.message : String(e)));
+  useEffect(() => {
+    void load();
+  }, []);
+  const act = async (fn: () => Promise<unknown>) => {
+    setError(null);
+    try {
+      await fn();
+      await load();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    }
+  };
+  const open = reports?.filter((r) => !r.resolvedAt).length ?? 0;
+  return (
+    <div className="invites">
+      <div className="section-title">
+        Reports{reports ? ` · ${open} open` : ''}
+      </div>
+      <p className="muted">Listeners can report a walk from its start screen. Admins also get an email.</p>
+      {error && <div className="error">{error}</div>}
+      {reports && reports.length === 0 && <p className="muted">No reports.</p>}
+      <div className="reports">
+        {reports?.map((r) => (
+          <div key={r.id} className={`report-card${r.resolvedAt ? ' is-resolved' : ''}`}>
+            <div className="report-card__head">
+              <span>
+                <span className="report-card__reason">{REASON_LABEL[r.reason]}</span>
+                {' · '}
+                {r.courseName ?? '(deleted walk)'}
+                {r.ownerUsername && <span className="muted"> by {r.ownerUsername}</span>}
+                {r.courseId && !r.coursePublished && <span className="muted"> · unpublished</span>}
+              </span>
+              <span className="muted">{r.createdAt.slice(0, 10)}</span>
+            </div>
+            {r.details && <p className="report-card__details">{r.details}</p>}
+            {r.contact && <span className="muted">Reporter: {r.contact}</span>}
+            {!r.resolvedAt && (
+              <div className="report-card__actions">
+                {r.coursePath && r.coursePublished && (
+                  <a className="btn btn-ghost small" href={`${clientBase()}${r.coursePath}`} target="_blank" rel="noreferrer">
+                    Open walk ↗
+                  </a>
+                )}
+                {r.courseId && r.coursePublished && (
+                  <ConfirmButton confirmLabel="Yes, unpublish" onConfirm={() => void act(() => api.unpublishCourse(r.courseId!))}>
+                    Unpublish
+                  </ConfirmButton>
+                )}
+                <button type="button" className="btn btn-ghost small" onClick={() => void act(() => api.resolveReport(r.id))}>
+                  Mark handled
+                </button>
+              </div>
+            )}
+          </div>
+        ))}
+      </div>
+    </div>
   );
 }
 

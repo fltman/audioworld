@@ -1223,3 +1223,67 @@ body {
   font-size: 14px;
   color: var(--text);
 }
+
+/* Author line, author pages and the report form */
+.gate-by {
+  margin: 4px 0 0;
+  font-size: 15px;
+  opacity: 0.85;
+}
+.gate-by a {
+  color: inherit;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.course-card__by {
+  display: block;
+  margin-top: 6px;
+  font-size: 13px;
+  opacity: 0.65;
+}
+.picker__back {
+  position: static;
+  margin-bottom: 12px;
+}
+.gate-report {
+  margin: 8px 0 24px;
+  text-align: center;
+  font-size: 13px;
+  opacity: 0.8;
+}
+.report-form {
+  text-align: left;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.report-form__reasons {
+  border: 0;
+  padding: 0;
+  margin: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  font-size: 15px;
+}
+.report-form__input {
+  width: 100%;
+  box-sizing: border-box;
+  padding: 10px 12px;
+  border-radius: 10px;
+  border: 1px solid rgba(255, 255, 255, 0.15);
+  background: rgba(255, 255, 255, 0.05);
+  color: inherit;
+  font: inherit;
+  font-size: 15px;
+}
+.report-form__error {
+  color: #ff8a80;
+  margin: 0;
+  font-size: 14px;
+}
+.report-form__actions {
+  display: flex;
+  gap: 16px;
+  align-items: center;
+}
