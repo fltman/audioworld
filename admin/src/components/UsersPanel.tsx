@@ -1,7 +1,8 @@
 import { useEffect, useMemo, useState } from 'react';
-import type { Role, User } from '@audioworld/shared';
+import type { InviteCode, Role, User } from '@audioworld/shared';
 import { api } from '../api';
 import HelpLink from './HelpLink';
+import ConfirmButton from './ConfirmButton';
 
 const ROLES: Role[] = ['basic', 'superuser', 'admin'];
 const ROLE_CLASS: Record<Role, string> = {
@@ -53,6 +54,16 @@ export default function UsersPanel({ me }: { me: User }) {
     }
   };
 
+  const updateUser = async (id: string, patch: Parameters<typeof api.updateUser>[1]) => {
+    setError(null);
+    try {
+      const updated = await api.updateUser(id, patch);
+      setUsers((prev) => prev.map((u) => (u.id === updated.id ? updated : u)));
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    }
+  };
+
   // Me first, then by role rank, then email.
   const sorted = useMemo(() => {
     const rank: Record<Role, number> = { admin: 0, superuser: 1, basic: 2 };
@@ -65,7 +76,9 @@ export default function UsersPanel({ me }: { me: User }) {
 
   const shown = useMemo(() => {
     const q = query.trim().toLowerCase();
-    return q ? sorted.filter((u) => u.email.toLowerCase().includes(q)) : sorted;
+    return q
+      ? sorted.filter((u) => u.email.toLowerCase().includes(q) || (u.username ?? '').includes(q))
+      : sorted;
   }, [sorted, query]);
 
   const counts = useMemo(() => {
@@ -84,7 +97,7 @@ export default function UsersPanel({ me }: { me: User }) {
         {users.length > 4 && (
           <input
             className="input users__search"
-            placeholder="Search by email…"
+            placeholder="Search by email or username…"
             value={query}
             onChange={(e) => setQuery(e.currentTarget.value)}
           />
@@ -106,7 +119,7 @@ export default function UsersPanel({ me }: { me: User }) {
           {shown.map((u) => {
             const isMe = u.id === me.id;
             return (
-              <article key={u.id} className={`user-card${isMe ? ' is-me' : ''}`}>
+              <article key={u.id} className={`user-card${isMe ? ' is-me' : ''}${u.disabledAt ? ' is-disabled' : ''}`}>
                 <span
                   className="avatar"
                   style={{
@@ -121,7 +134,51 @@ export default function UsersPanel({ me }: { me: User }) {
                     {u.email}
                     {isMe && <span className="user-card__you">you</span>}
                   </div>
-                  <div className="user-card__meta">Joined {joined(u.createdAt)}</div>
+                  <div className="user-card__meta">
+                    {u.username ? `@${u.username} · ` : ''}Joined {joined(u.createdAt)}
+                    {u.disabledAt && <span className="user-card__suspended"> · suspended</span>}
+                  </div>
+                  {u.role !== 'admin' && (
+                    <div className="user-card__controls">
+                      <label className="check" title="Let this account use the site's own ElevenLabs/OpenRouter keys when it has none of its own">
+                        <input
+                          type="checkbox"
+                          checked={!!u.houseKeys}
+                          onChange={(e) => void updateUser(u.id, { houseKeys: e.currentTarget.checked })}
+                        />
+                        Site AI keys
+                      </label>
+                      <label className="user-card__quota" title="Storage limit in MB (empty = the default)">
+                        <input
+                          className="input"
+                          type="number"
+                          min={1}
+                          placeholder="default"
+                          defaultValue={u.storageQuotaMb ?? ''}
+                          onBlur={(e) => {
+                            const v = e.currentTarget.value.trim();
+                            const next = v === '' ? null : Number(v);
+                            if (next !== (u.storageQuotaMb ?? null)) void updateUser(u.id, { storageQuotaMb: next });
+                          }}
+                        />
+                        MB
+                      </label>
+                      {!isMe &&
+                        (u.disabledAt ? (
+                          <button type="button" className="btn btn-ghost small" onClick={() => void updateUser(u.id, { disabled: false })}>
+                            Restore
+                          </button>
+                        ) : (
+                          <ConfirmButton
+                            confirmLabel="Yes, suspend"
+                            title="Suspend: the account can't sign in and its walks are hidden from listeners"
+                            onConfirm={() => void updateUser(u.id, { disabled: true })}
+                          >
+                            Suspend
+                          </ConfirmButton>
+                        ))}
+                    </div>
+                  )}
                 </div>
                 <select
                   className={`select role-select ${ROLE_CLASS[u.role]}`}
@@ -144,8 +201,128 @@ export default function UsersPanel({ me }: { me: User }) {
 
       <p className="users__legend muted">
         <b>superuser</b> owns &amp; manages their own courses · <b>admin</b> manages all courses +
-        users · <b>basic</b> has no access yet
+        users · <b>basic</b> has no access yet. Suspending hides an author&apos;s walks from listeners.
       </p>
+
+      <InvitesSection />
     </section>
+  );
+}
+
+/** Invite codes for the closed beta: create, copy (as a sign-up link), revoke. */
+function InvitesSection() {
+  const [invites, setInvites] = useState<InviteCode[] | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [note, setNote] = useState('');
+  const [maxUses, setMaxUses] = useState(1);
+  const [days, setDays] = useState<number | ''>(30);
+  const [copied, setCopied] = useState<string | null>(null);
+
+  useEffect(() => {
+    api.listInvites().then(setInvites).catch((e) => setError(e instanceof Error ? e.message : String(e)));
+  }, []);
+
+  const signupLink = (code: string) => `${window.location.origin}${window.location.pathname}?invite=${code}`;
+
+  const create = async () => {
+    setError(null);
+    try {
+      const inv = await api.createInvite({ note: note.trim() || undefined, maxUses, expiresInDays: days === '' ? null : days });
+      setInvites((prev) => [inv, ...(prev ?? [])]);
+      setNote('');
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    }
+  };
+  const revoke = async (code: string) => {
+    setError(null);
+    try {
+      await api.revokeInvite(code);
+      setInvites((prev) => prev?.map((i) => (i.code === code ? { ...i, revokedAt: new Date().toISOString() } : i)) ?? null);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    }
+  };
+  const copy = async (code: string) => {
+    try {
+      await navigator.clipboard.writeText(signupLink(code));
+      setCopied(code);
+      window.setTimeout(() => setCopied(null), 1400);
+    } catch {
+      /* clipboard blocked — the code is on screen */
+    }
+  };
+
+  const state = (i: InviteCode) =>
+    i.revokedAt
+      ? 'revoked'
+      : i.uses >= i.maxUses
+        ? 'used up'
+        : i.expiresAt && new Date(i.expiresAt) < new Date()
+          ? 'expired'
+          : `${i.maxUses - i.uses} of ${i.maxUses} left`;
+
+  return (
+    <div className="invites">
+      <div className="section-title">Invite codes</div>
+      <p className="muted">
+        Sign-up needs an invite code. Send the link — it opens registration with the code filled in. Invited
+        accounts can author straight away, on their own AI keys.
+      </p>
+      <div className="field-row invites__new">
+        <input className="input" placeholder="Who is it for? (note)" value={note} onChange={(e) => setNote(e.currentTarget.value)} />
+        <label className="muted">
+          uses{' '}
+          <input
+            className="input invites__num"
+            type="number"
+            min={1}
+            max={1000}
+            value={maxUses}
+            onChange={(e) => setMaxUses(Math.max(1, Number(e.currentTarget.value) || 1))}
+          />
+        </label>
+        <label className="muted">
+          days{' '}
+          <input
+            className="input invites__num"
+            type="number"
+            min={1}
+            max={365}
+            placeholder="∞"
+            value={days}
+            onChange={(e) => setDays(e.currentTarget.value === '' ? '' : Math.max(1, Number(e.currentTarget.value) || 1))}
+          />
+        </label>
+        <button type="button" className="btn btn-accent small" onClick={() => void create()}>
+          + Create
+        </button>
+      </div>
+      {error && <div className="error">{error}</div>}
+      {invites && invites.length > 0 && (
+        <ul className="invites__list">
+          {invites.map((i) => {
+            const live = !i.revokedAt && i.uses < i.maxUses && !(i.expiresAt && new Date(i.expiresAt) < new Date());
+            return (
+              <li key={i.code} className={`invites__item${live ? '' : ' is-dead'}`}>
+                <code>{i.code}</code>
+                <span className="muted">{i.note ?? ''}</span>
+                <span className="muted">{state(i)}</span>
+                {live && (
+                  <>
+                    <button type="button" className="btn btn-ghost small" onClick={() => void copy(i.code)}>
+                      {copied === i.code ? 'Copied ✓' : 'Copy link'}
+                    </button>
+                    <ConfirmButton confirmLabel="Yes, revoke" onConfirm={() => void revoke(i.code)}>
+                      Revoke
+                    </ConfirmButton>
+                  </>
+                )}
+              </li>
+            );
+          })}
+        </ul>
+      )}
+    </div>
   );
 }

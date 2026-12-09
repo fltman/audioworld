@@ -15,12 +15,13 @@ import type {
   PublishedSnapshot,
   ReverbCharacter,
 } from '@audioworld/shared';
-import { flightCheck, isValidSlug, MAX_SLUG_LENGTH } from '@audioworld/shared';
+import { flightCheck, isValidSlug, isValidUsername, MAX_SLUG_LENGTH } from '@audioworld/shared';
 import * as Courses from '../models/course';
 import * as Points from '../models/point';
 import * as Uploads from '../models/upload';
 import { checkAudioUrl, ValidationError } from '../lib/mapping';
 import { asyncHandler } from '../lib/http';
+import { assertRoom } from '../lib/storage';
 import { buildBundle, extForAsset, rewritePointUrls, rewriteZoneUrls } from '../lib/bundle';
 import { UPLOAD_DIR } from '../env';
 import { canManageCourse, requireRole, type AuthUser, type AuthedRequest } from '../lib/auth';
@@ -340,13 +341,40 @@ coursesRouter.get(
   })
 );
 
-// Public: resolve a short address (`<site>/<slug>`) to its course.
+// Public: resolve an old site-wide address (`<site>/<slug>`, from before user addresses) to
+// its course; the client then moves to the course's `<username>/<slug>` address.
 coursesRouter.get(
   '/by-slug/:slug',
   asyncHandler(async (req: AuthedRequest, res) => {
     const slug = req.params.slug.toLowerCase();
-    const found = isValidSlug(slug) ? await Courses.getBySlug(slug) : null;
+    const found = isValidSlug(slug) ? await Courses.getByLegacySlug(slug) : null;
     const data = found && visibleTo(req.user, found);
+    if (!data) return void notFound(res);
+    res.json({ success: true, data });
+  })
+);
+
+// Public: resolve `<site>/<username>/<slug>` to its course.
+coursesRouter.get(
+  '/by-path/:username/:slug',
+  asyncHandler(async (req: AuthedRequest, res) => {
+    const username = req.params.username.toLowerCase();
+    const slug = req.params.slug.toLowerCase();
+    const found = isValidUsername(username) && isValidSlug(slug) ? await Courses.getByPath(username, slug) : null;
+    const data = found && visibleTo(req.user, found);
+    if (!data) return void notFound(res);
+    res.json({ success: true, data });
+  })
+);
+
+// Take a walk off the air (its author, or an admin moderating). The draft is kept and can
+// be published again.
+coursesRouter.post(
+  '/:id/unpublish',
+  requireRole('superuser', 'admin'),
+  asyncHandler(async (req: AuthedRequest, res) => {
+    if (!(await loadManageable(req, res))) return;
+    const data = await Courses.unpublish(req.params.id);
     if (!data) return void notFound(res);
     res.json({ success: true, data });
   })
@@ -520,6 +548,11 @@ coursesRouter.post(
     // If any part fails mid-import (assets included), roll back so we don't leave a
     // half-imported course and orphaned asset files behind. (Points cascade from the course.)
     let courseId: string | null = null;
+    // The bundle's files count against the importer's storage cap (refused up front).
+    await assertRoom(
+      req.user!,
+      bundle.assets.reduce((n, a) => n + Math.floor((a.data.length * 3) / 4), 0)
+    );
     try {
       for (const asset of bundle.assets) {
         const name = randomUUID() + extForAsset(asset);

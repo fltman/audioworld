@@ -9,6 +9,7 @@ import {
   describeClip,
   enhancePersona,
   openrouterConfigured,
+  NO_OPENROUTER_KEY,
   writeNarration,
 } from '../lib/openrouter';
 
@@ -26,7 +27,7 @@ enhanceRouter.post(
   dailyPaidLimit,
   asyncHandler(async (req, res) => {
     if (!openrouterConfigured()) {
-      throw new OpenRouterError('AI enhance is not configured (no OpenRouter API key).', 503);
+      throw new OpenRouterError(NO_OPENROUTER_KEY(), 503);
     }
     const b = (req.body ?? {}) as { name?: unknown; persona?: unknown };
     const name = typeof b.name === 'string' ? b.name : '';
@@ -41,7 +42,7 @@ enhanceRouter.post(
   dailyPaidLimit,
   asyncHandler(async (req, res) => {
     if (!openrouterConfigured()) {
-      throw new OpenRouterError('AI narration is not configured (no OpenRouter API key).', 503);
+      throw new OpenRouterError(NO_OPENROUTER_KEY(), 503);
     }
     const b = (req.body ?? {}) as { facts?: unknown; persona?: unknown; title?: unknown };
     const facts = typeof b.facts === 'string' ? b.facts : '';
@@ -57,7 +58,7 @@ enhanceRouter.post(
   dailyPaidLimit,
   asyncHandler(async (req, res) => {
     if (!openrouterConfigured()) {
-      throw new OpenRouterError('AI enhance is not configured (no OpenRouter API key).', 503);
+      throw new OpenRouterError(NO_OPENROUTER_KEY(), 503);
     }
     const url = (req.body as { url?: unknown })?.url;
     if (typeof url !== 'string') throw new OpenRouterError('A clip "url" is required', 400);

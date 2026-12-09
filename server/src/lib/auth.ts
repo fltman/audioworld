@@ -69,7 +69,8 @@ async function currentUser(id: string): Promise<AuthUser | null> {
   const hit = userCache.get(id);
   if (hit && Date.now() - hit.at < USER_TTL_MS) return hit.user;
   const u = await findById(id);
-  const user = u ? { id: u.id, email: u.email, role: u.role } : null;
+  // A suspended account is treated as signed out everywhere (within the cache window).
+  const user = u && !u.disabledAt ? { id: u.id, email: u.email, role: u.role } : null;
   if (userCache.size > 5000) userCache.clear();
   userCache.set(id, { user, at: Date.now() });
   return user;

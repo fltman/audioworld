@@ -6,6 +6,7 @@ import type { ClipKind, UploadResult } from '@audioworld/shared';
 import { UPLOAD_DIR } from '../env';
 import { claim, setMeta } from '../models/upload';
 import { ElevenError } from './eleven';
+import { assertRoomById } from './storage';
 
 /** Hard cap on a single generated file (defence-in-depth; real mp3s are far smaller). */
 const MAX_GENERATED_BYTES = 30 * 1024 * 1024;
@@ -20,6 +21,7 @@ export async function saveImage(bytes: Buffer, ownerId: string): Promise<UploadR
     .resize({ width: MAX_IMAGE_WIDTH, withoutEnlargement: true })
     .webp({ quality: 82 })
     .toBuffer();
+  await assertRoomById(ownerId, webp.length);
   const filename = `${randomUUID()}.webp`;
   writeFileSync(join(UPLOAD_DIR, filename), webp);
   await claim(filename, ownerId);
@@ -36,6 +38,7 @@ export async function saveToLibrary(
   if (bytes.length > MAX_GENERATED_BYTES) {
     throw new ElevenError('Generated audio was unexpectedly large', 502);
   }
+  await assertRoomById(ownerId, bytes.length);
   const filename = `${randomUUID()}.mp3`;
   writeFileSync(join(UPLOAD_DIR, filename), bytes);
   await setMeta(filename, description.slice(0, 200), kind);

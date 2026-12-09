@@ -41,7 +41,9 @@
 | **Utkast** | Det du ser i admin. Besökarna hör det först när du publicerar. |
 | **Publicera** | Skicka ut den aktuella versionen till besökarna. |
 | **Flight check** | Kontrollen som letar fel innan publicering. |
-| **Kort adress** (*short address*, *slug*) | Sista delen av rundans länk. |
+| **Kort adress** (*short address*, *slug*) | Sista delen av rundans länk, efter användarnamnet. |
+| **Användarnamn** (*username*) | Ditt publika namn; första delen av dina rundors länkar. |
+| **Inbjudningskod** (*invite code*) | Behövs för att skapa ett konto under betan. |
 | **Provlyssning** (*playtest*) | Att gå rundan vid datorn med en virtuell lyssnare. |
 | **Simulering** | Lyssnarappen på datorn, med `?sim=1` eller **Try it on this screen**. |
 | **Eyes-up** | Läge där besökaren navigerar efter ett ekolodspip i stället för skärmen. |

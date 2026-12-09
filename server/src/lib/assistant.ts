@@ -9,8 +9,9 @@ import type {
   Course,
 } from '@audioworld/shared';
 import { pathLength } from '@audioworld/shared';
-import { OPENROUTER_API_KEY, OPENROUTER_CHAT_MODEL } from '../env';
-import { OpenRouterError } from './openrouter';
+import { OPENROUTER_CHAT_MODEL } from '../env';
+import { apiKey } from './apiKeys';
+import { OpenRouterError, openrouterKeyProblem } from './openrouter';
 import { ASSISTANT_TOOLS, pointForModel, runTool, type ToolContext } from './assistantTools';
 import type { AuthUser } from './auth';
 
@@ -197,7 +198,7 @@ async function streamStep(
   try {
     res = await fetch(URL, {
       method: 'POST',
-      headers: { Authorization: `Bearer ${OPENROUTER_API_KEY}`, 'Content-Type': 'application/json' },
+      headers: { Authorization: `Bearer ${apiKey('openrouter')}`, 'Content-Type': 'application/json' },
       body: JSON.stringify({
         model: OPENROUTER_CHAT_MODEL,
         messages,
@@ -212,6 +213,8 @@ async function streamStep(
     throw new OpenRouterError('Could not reach the AI service', 502);
   }
   if (!res.ok || !res.body) {
+    const keyProblem = openrouterKeyProblem(res.status);
+    if (keyProblem) throw new OpenRouterError(keyProblem, 400);
     let msg = `AI error (${res.status})`;
     try {
       const j = (await res.json()) as { error?: { message?: string } | string };

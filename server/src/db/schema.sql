@@ -92,7 +92,15 @@ CREATE TABLE IF NOT EXISTS characters (
 -- Readable short address a course is shared under (`<site>/<slug>`). Backfilled for existing
 -- courses at boot (see Courses.ensureSlugs); unique, but NULL is allowed until then.
 ALTER TABLE courses ADD COLUMN IF NOT EXISTS slug text;
-CREATE UNIQUE INDEX IF NOT EXISTS courses_slug_idx ON courses(slug);
+-- A course is shared as `<site>/<username>/<slug>`, so the short name only has to be unique
+-- per owner (ownerless courses share one namespace). Replaces the old site-wide index.
+DROP INDEX IF EXISTS courses_slug_idx;
+CREATE UNIQUE INDEX IF NOT EXISTS courses_owner_slug_idx
+  ON courses (COALESCE(owner_id, '00000000-0000-0000-0000-000000000000'::uuid), slug);
+-- The site-wide `<site>/<slug>` address courses had before user addresses: kept (frozen at
+-- the switch, see Courses.freezeLegacySlugs) so links already shared keep working.
+ALTER TABLE courses ADD COLUMN IF NOT EXISTS legacy_slug text;
+CREATE UNIQUE INDEX IF NOT EXISTS courses_legacy_slug_idx ON courses(legacy_slug);
 
 -- Cover image for the start page, and authoring notes (the walk's idea + background
 -- research) that brief the admin's AI assistant.
@@ -139,4 +147,37 @@ CREATE TABLE IF NOT EXISTS usage_counters (
 CREATE TABLE IF NOT EXISTS app_migrations (
   name    text PRIMARY KEY,
   ran_at  timestamptz NOT NULL DEFAULT now()
+);
+
+-- Accounts for outside authors: a public username (their walks live at `<site>/<username>/…`),
+-- whether they may use the site's own AI keys, suspension, terms acceptance and a storage cap.
+ALTER TABLE users
+  ADD COLUMN IF NOT EXISTS username text,
+  ADD COLUMN IF NOT EXISTS house_keys boolean NOT NULL DEFAULT false,
+  ADD COLUMN IF NOT EXISTS disabled_at timestamptz,
+  ADD COLUMN IF NOT EXISTS terms_accepted_at timestamptz,
+  ADD COLUMN IF NOT EXISTS storage_quota_mb integer;
+CREATE UNIQUE INDEX IF NOT EXISTS users_username_idx ON users(username);
+
+-- Each author's own AI provider keys, encrypted at rest (AES-256-GCM, see lib/secrets.ts).
+-- Never sent back to a browser; only the last four characters are shown.
+CREATE TABLE IF NOT EXISTS user_api_keys (
+  user_id     uuid NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  provider    text NOT NULL CHECK (provider IN ('elevenlabs','openrouter')),
+  secret      text NOT NULL,
+  last4       text NOT NULL,
+  updated_at  timestamptz NOT NULL DEFAULT now(),
+  PRIMARY KEY (user_id, provider)
+);
+
+-- Invite codes for the closed beta: registering needs one. Each can be used `max_uses` times.
+CREATE TABLE IF NOT EXISTS invite_codes (
+  code        text PRIMARY KEY,
+  note        text,
+  created_by  uuid REFERENCES users(id) ON DELETE SET NULL,
+  max_uses    integer NOT NULL DEFAULT 1,
+  uses        integer NOT NULL DEFAULT 0,
+  expires_at  timestamptz,
+  revoked_at  timestamptz,
+  created_at  timestamptz NOT NULL DEFAULT now()
 );

@@ -17,7 +17,7 @@ import type {
   SyncMode,
   User,
 } from '@audioworld/shared';
-import { anchorOf, flightCheck } from '@audioworld/shared';
+import { anchorOf, coursePath, flightCheck } from '@audioworld/shared';
 import { absoluteAudioUrl, api, getToken, setToken, wikipediaExtract } from './api';
 import { freshDraft, pointToDraft, draftToInput, type DraftState } from './draft';
 import { isPathType } from './pointTypes';
@@ -29,6 +29,7 @@ import PreviewPanel from './components/PreviewPanel';
 import MapView from './components/MapView';
 import Login from './components/Login';
 import UsersPanel from './components/UsersPanel';
+import AccountPanel from './components/AccountPanel';
 import SoundLibrary from './components/SoundLibrary';
 import CharacterManager from './components/CharacterManager';
 import BulkBar from './components/BulkBar';
@@ -78,7 +79,7 @@ function measureDuration(url: string, timeoutMs = 4000): Promise<number | null> 
 const DEFAULT_ABSORB_DWELL = 8;
 
 /** The workspace tabs; the help is shown over whichever one is open. */
-type WorkTab = 'courses' | 'sounds' | 'guides' | 'users';
+type WorkTab = 'courses' | 'sounds' | 'guides' | 'users' | 'account';
 
 /** Which utility panel the right inspector shows when you're not editing a point. */
 type Tool = 'assistant' | 'zones' | 'route' | 'discover' | 'scout' | 'analytics' | 'bulk' | 'settings' | 'new-course' | null;
@@ -482,6 +483,16 @@ export default function App() {
       setError(msg(e));
     }
     setPublishing(false);
+  };
+
+  const unpublishCourse = async () => {
+    if (!courseId) return;
+    try {
+      const updated = await api.unpublishCourse(courseId);
+      setCourses((prev) => prev.map((c) => (c.id === courseId ? updated : c)));
+    } catch (e) {
+      setError(msg(e));
+    }
   };
 
   // Fetch the aggregate analytics only while the panel is open.
@@ -939,6 +950,14 @@ export default function App() {
           )}
           <button
             type="button"
+            className={`tab${tab === 'account' ? ' is-active' : ''}`}
+            onClick={() => openTab('account')}
+            title="Username, API keys and storage"
+          >
+            Account
+          </button>
+          <button
+            type="button"
             className={`tab${tab === 'help' ? ' is-active' : ''}`}
             onClick={() => openTab('help')}
             title="Hjälp och dokumentation"
@@ -983,7 +1002,7 @@ export default function App() {
 
         <div className="topbar__account">
           <span className="account__email" title={user.email}>
-            {user.email}
+            {user.username ?? user.email}
           </span>
           <span className="account__role">{user.role}</span>
           <button type="button" className="icon-btn" onClick={logout}>
@@ -1002,7 +1021,11 @@ export default function App() {
       )}
 
       <div className="workspace">
-        {workTab === 'users' && user.role === 'admin' ? (
+        {workTab === 'account' ? (
+          <div className={`workspace-panel${helpOpen ? ' is-hidden' : ''}`}>
+            <AccountPanel onUser={setUser} />
+          </div>
+        ) : workTab === 'users' && user.role === 'admin' ? (
           <div className={`workspace-panel${helpOpen ? ' is-hidden' : ''}`}>
             <UsersPanel me={user} />
           </div>
@@ -1028,11 +1051,13 @@ export default function App() {
                       courseId={courseId}
                       courseName={currentCourse.name}
                       courseSlug={currentCourse.slug}
+                      coursePath={coursePath(currentCourse)}
                       publishedAt={publishedAt}
                       dirty={dirty}
                       issues={flightIssues}
                       publishing={publishing}
                       onPublish={publishCourse}
+                      onUnpublish={unpublishCourse}
                       onFixIssue={(id) => {
                         editPoint(id);
                         setFitToken((t) => t + 1);

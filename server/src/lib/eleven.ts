@@ -1,13 +1,17 @@
 import type { ElevenVoice, VoicePreview } from '@audioworld/shared';
-import { ELEVENLABS_API_KEY } from '../env';
+import { apiKey, missingKeyMessage, rejectedKeyMessage, usingOwnKey } from './apiKeys';
 
 const BASE = 'https://api.elevenlabs.io/v1';
-const authHeaders = (): Record<string, string> => ({ 'xi-api-key': ELEVENLABS_API_KEY });
+// The current request's key: the author's own, or the site's for admins / allowed accounts.
+const authHeaders = (): Record<string, string> => ({ 'xi-api-key': apiKey('elevenlabs') });
 
-/** Whether generation is enabled (the API key is configured). */
+/** Whether generation is enabled for the current request (it has an ElevenLabs key). */
 export function elevenConfigured(): boolean {
-  return ELEVENLABS_API_KEY.length > 0;
+  return apiKey('elevenlabs').length > 0;
 }
+
+/** Client-safe message for a request without an ElevenLabs key. */
+export const NO_ELEVEN_KEY = (): string => missingKeyMessage('elevenlabs');
 
 /** An ElevenLabs failure carrying a client-safe status + message (never the key). */
 export class ElevenError extends Error {
@@ -35,6 +39,8 @@ async function elevenFetch(url: string, init: RequestInit, timeoutMs: number): P
 
 /** Extract a short, safe message from an ElevenLabs error response body. */
 async function readError(res: Response): Promise<string> {
+  // The author's own key was refused: say so plainly (not the provider's raw message).
+  if (res.status === 401 && usingOwnKey('elevenlabs')) return rejectedKeyMessage('elevenlabs');
   try {
     const j = (await res.json()) as {
       detail?: { message?: string; status?: string } | string | Array<{ msg?: string }>;

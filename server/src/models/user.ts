@@ -1,4 +1,5 @@
 import type { Role, User } from '@audioworld/shared';
+import { usernameFromEmail } from '@audioworld/shared';
 import { pool } from '../db/pool';
 
 export interface UserRow {
@@ -6,23 +7,115 @@ export interface UserRow {
   email: string;
   password_hash: string;
   role: Role;
+  username: string | null;
+  house_keys: boolean;
+  disabled_at: Date | null;
+  terms_accepted_at: Date | null;
+  storage_quota_mb: number | null;
   created_at: Date;
 }
 
 export function toUser(r: UserRow): User {
-  return { id: r.id, email: r.email, role: r.role, createdAt: r.created_at.toISOString() };
+  return {
+    id: r.id,
+    email: r.email,
+    role: r.role,
+    username: r.username,
+    createdAt: r.created_at.toISOString(),
+    houseKeys: r.house_keys,
+    disabledAt: r.disabled_at ? r.disabled_at.toISOString() : null,
+    storageQuotaMb: r.storage_quota_mb,
+  };
 }
+
+/** A username clash (unique index), surfaced as 409. */
+export const usernameTaken = () =>
+  Object.assign(new Error('That username is taken'), { status: 409 });
+
+const isUsernameClash = (e: unknown): boolean =>
+  (e as { code?: string; constraint?: string })?.code === '23505' &&
+  (e as { constraint?: string }).constraint === 'users_username_idx';
 
 export async function createUser(
   email: string,
   passwordHash: string,
-  role: Role = 'basic'
+  role: Role = 'basic',
+  username: string | null = null,
+  termsAccepted = false,
+  db: { query: typeof pool.query } = pool
 ): Promise<User> {
+  try {
+    const { rows } = await db.query<UserRow>(
+      `INSERT INTO users (email, password_hash, role, username, terms_accepted_at)
+       VALUES ($1, $2, $3, $4, CASE WHEN $5 THEN now() END) RETURNING *`,
+      [email.trim().toLowerCase(), passwordHash, role, username, termsAccepted]
+    );
+    return toUser(rows[0]!);
+  } catch (e) {
+    if (isUsernameClash(e)) throw usernameTaken();
+    throw e;
+  }
+}
+
+export async function usernameInUse(username: string, exceptId: string | null = null): Promise<boolean> {
+  const { rows } = await pool.query('SELECT 1 FROM users WHERE username = $1 AND id IS DISTINCT FROM $2', [
+    username,
+    exceptId,
+  ]);
+  return rows.length > 0;
+}
+
+export async function setUsername(id: string, username: string): Promise<User | null> {
+  try {
+    const { rows } = await pool.query<UserRow>('UPDATE users SET username = $1 WHERE id = $2 RETURNING *', [
+      username,
+      id,
+    ]);
+    return rows[0] ? toUser(rows[0]) : null;
+  } catch (e) {
+    if (isUsernameClash(e)) throw usernameTaken();
+    throw e;
+  }
+}
+
+/** Admin settings for an account: suspension, house keys, storage cap. Omitted = unchanged. */
+export async function updateAccount(
+  id: string,
+  patch: { disabled?: boolean; houseKeys?: boolean; storageQuotaMb?: number | null }
+): Promise<User | null> {
   const { rows } = await pool.query<UserRow>(
-    'INSERT INTO users (email, password_hash, role) VALUES ($1, $2, $3) RETURNING *',
-    [email.trim().toLowerCase(), passwordHash, role]
+    `UPDATE users SET
+       disabled_at = CASE WHEN $2::boolean IS NULL THEN disabled_at
+                          WHEN $2 THEN COALESCE(disabled_at, now()) ELSE NULL END,
+       house_keys = COALESCE($3, house_keys),
+       storage_quota_mb = CASE WHEN $4::boolean THEN $5::integer ELSE storage_quota_mb END
+     WHERE id = $1 RETURNING *`,
+    [
+      id,
+      patch.disabled ?? null,
+      patch.houseKeys ?? null,
+      patch.storageQuotaMb !== undefined,
+      patch.storageQuotaMb ?? null,
+    ]
   );
-  return toUser(rows[0]!);
+  return rows[0] ? toUser(rows[0]) : null;
+}
+
+/** Give every account without a username one derived from its email (run at boot). */
+export async function ensureUsernames(): Promise<number> {
+  const { rows } = await pool.query<{ id: string; email: string }>(
+    'SELECT id, email FROM users WHERE username IS NULL ORDER BY created_at ASC'
+  );
+  for (const r of rows) {
+    const base = usernameFromEmail(r.email);
+    for (let n = 1; ; n++) {
+      const candidate = n === 1 ? base : `${base.slice(0, 26)}-${n}`;
+      if (await usernameInUse(candidate)) continue;
+      await pool.query('UPDATE users SET username = $1 WHERE id = $2', [candidate, r.id]);
+      break;
+    }
+  }
+  return rows.length;
 }
 
 export async function findByEmailWithHash(email: string): Promise<UserRow | null> {

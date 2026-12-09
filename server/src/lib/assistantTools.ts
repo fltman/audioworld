@@ -21,6 +21,7 @@ import type { AuthUser } from './auth';
 import {
   designVoice,
   elevenConfigured,
+  NO_ELEVEN_KEY,
   generateSoundEffect,
   generateTts,
   listVoices,
@@ -234,7 +235,7 @@ async function dailyCheck(ctx: ToolContext): Promise<ToolResult | null> {
 }
 
 async function payCheck(ctx: ToolContext): Promise<ToolResult | null> {
-  if (!elevenConfigured()) return fail('Audio generation is not configured on this server (no ElevenLabs key).');
+  if (!elevenConfigured()) return fail(`${NO_ELEVEN_KEY()} (Tell the author; don't retry.)`);
   if (ctx.paid.count >= MAX_PAID_PER_TURN) {
     return fail(`Generation limit for one reply reached (${MAX_PAID_PER_TURN}); ask the author before generating more.`);
   }
@@ -424,7 +425,7 @@ async function run(name: string, args: Record<string, unknown>, ctx: ToolContext
     }
 
     case 'list_voices': {
-      if (!elevenConfigured()) return fail('ElevenLabs is not configured on this server');
+      if (!elevenConfigured()) return fail(`${NO_ELEVEN_KEY()} (Tell the author; don't retry.)`);
       const voices = await listVoices();
       return { ok: true, summary: `Listed ${voices.length} voices`, data: voices };
     }

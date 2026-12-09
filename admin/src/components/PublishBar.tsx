@@ -2,16 +2,21 @@ import { useState } from 'react';
 import type { FlightIssue } from '@audioworld/shared';
 import ShareCourse from './ShareCourse';
 import HelpLink from './HelpLink';
+import ConfirmButton from './ConfirmButton';
 
 interface Props {
   courseId: string;
   courseName: string;
   courseSlug?: string;
+  /** Where listeners open it (`/<username>/<slug>`). */
+  coursePath?: string | null;
   publishedAt: string | null;
   dirty: boolean;
   issues: FlightIssue[];
   publishing: boolean;
   onPublish: () => void;
+  /** Take the walk off the air (the draft is kept). */
+  onUnpublish: () => void;
   /** Jump to the point an issue refers to (opens its form, centres the map). */
   onFixIssue: (pointId: string) => void;
 }
@@ -21,11 +26,13 @@ export default function PublishBar({
   courseId,
   courseName,
   courseSlug,
+  coursePath,
   publishedAt,
   dirty,
   issues,
   publishing,
   onPublish,
+  onUnpublish,
   onFixIssue,
 }: Props) {
   const [sharing, setSharing] = useState(false);
@@ -81,6 +88,16 @@ export default function PublishBar({
           >
             {publishing ? 'Publishing…' : publishedAt ? 'Publish changes' : 'Publish'}
           </button>
+          {publishedAt && (
+            <ConfirmButton
+              className="btn btn-ghost small"
+              confirmLabel="Yes, unpublish"
+              title="Take the walk off the air — listeners can no longer open it. Your draft is kept."
+              onConfirm={onUnpublish}
+            >
+              Unpublish
+            </ConfirmButton>
+          )}
           <HelpLink to="publicera" label="publicera och flight check" />
         </div>
       </div>
@@ -97,6 +114,7 @@ export default function PublishBar({
           courseId={courseId}
           courseName={courseName}
           courseSlug={courseSlug}
+          coursePath={coursePath}
           published
           onClose={() => setSharing(false)}
         />

@@ -1,16 +1,25 @@
 import { readFile } from 'node:fs/promises';
 import { basename, extname, join } from 'node:path';
 import type { ClipKind, PoiInterpretation } from '@audioworld/shared';
-import { OPENROUTER_API_KEY, OPENROUTER_IMAGE_MODEL, OPENROUTER_VISION_MODEL, UPLOAD_DIR } from '../env';
+import { OPENROUTER_IMAGE_MODEL, OPENROUTER_VISION_MODEL, UPLOAD_DIR } from '../env';
+import { apiKey, missingKeyMessage, rejectedKeyMessage, usingOwnKey } from './apiKeys';
 
 const URL = 'https://openrouter.ai/api/v1/chat/completions';
 
 /** At most this many photos are sent to the model (cost/token control). */
 const MAX_PHOTOS = 4;
 
-/** Whether AI interpretation is enabled (the OpenRouter key is configured). */
+/** Whether AI features are enabled for the current request (it has an OpenRouter key). */
 export function openrouterConfigured(): boolean {
-  return OPENROUTER_API_KEY.length > 0;
+  return apiKey('openrouter').length > 0;
+}
+
+/** Client-safe message for a request without an OpenRouter key. */
+export const NO_OPENROUTER_KEY = (): string => missingKeyMessage('openrouter');
+
+/** The error message for a failed OpenRouter response — plain words when the author's own key was refused. */
+export function openrouterKeyProblem(status: number): string | null {
+  return status === 401 && usingOwnKey('openrouter') ? rejectedKeyMessage('openrouter') : null;
 }
 
 /** An OpenRouter failure carrying a client-safe status + message (never the key). */
@@ -139,7 +148,7 @@ async function post<T>(body: Record<string, unknown>, timeoutMs: number): Promis
     res = await fetch(URL, {
       method: 'POST',
       headers: {
-        Authorization: `Bearer ${OPENROUTER_API_KEY}`,
+        Authorization: `Bearer ${apiKey('openrouter')}`,
         'Content-Type': 'application/json',
       },
       body: JSON.stringify(body),
@@ -153,6 +162,8 @@ async function post<T>(body: Record<string, unknown>, timeoutMs: number): Promis
     throw new OpenRouterError('Could not reach the AI service', 502);
   }
   if (!res.ok) {
+    const keyProblem = openrouterKeyProblem(res.status);
+    if (keyProblem) throw new OpenRouterError(keyProblem, 400);
     let msg = `AI error (${res.status})`;
     try {
       const j = (await res.json()) as { error?: { message?: string } | string };

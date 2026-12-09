@@ -63,3 +63,21 @@ function resolveJwtSecret(): string {
 }
 
 export const JWT_SECRET = resolveJwtSecret();
+
+/**
+ * Secret that encrypts authors' own AI keys at rest (any long random string; it is hashed to
+ * a 256-bit key). Without it in production the server simply refuses to store keys — the
+ * rest of the app runs. In dev a fixed key is used (never for real keys).
+ */
+export const API_KEYS_SECRET: string | null = (() => {
+  const s = process.env.API_KEYS_SECRET ?? '';
+  if (s.length >= 32) return s;
+  if (IS_PROD) {
+    if (s) console.warn('[env] API_KEYS_SECRET is too short (>=32 chars) — storing API keys is off.');
+    return null;
+  }
+  return 'dev-only-api-keys-secret-never-use-for-real-keys';
+})();
+
+/** Storage each author may use for uploads and generated files, unless set per user (MB). */
+export const DEFAULT_STORAGE_QUOTA_MB = Math.max(1, Number(process.env.DEFAULT_STORAGE_QUOTA_MB ?? 500) || 500);

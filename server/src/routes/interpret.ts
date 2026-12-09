@@ -3,7 +3,7 @@ import { asyncHandler } from '../lib/http';
 import { ValidationError } from '../lib/mapping';
 import { dailyQuota, rateLimit } from '../lib/rateLimit';
 import { requireRole, type AuthedRequest } from '../lib/auth';
-import { OpenRouterError, interpretPoi, openrouterConfigured } from '../lib/openrouter';
+import { NO_OPENROUTER_KEY, OpenRouterError, interpretPoi, openrouterConfigured } from '../lib/openrouter';
 
 export const interpretRouter = Router();
 
@@ -24,7 +24,7 @@ interpretRouter.post(
   dailyPaidLimit,
   asyncHandler(async (req, res) => {
     if (!openrouterConfigured()) {
-      throw new OpenRouterError('AI interpretation is not configured (no OpenRouter API key).', 503);
+      throw new OpenRouterError(NO_OPENROUTER_KEY(), 503);
     }
     const b = (req.body ?? {}) as { note?: unknown; photos?: unknown };
     const note = typeof b.note === 'string' ? b.note.trim().slice(0, MAX_NOTE) : '';

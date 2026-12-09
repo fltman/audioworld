@@ -5,6 +5,7 @@ import { CORS_ORIGIN, PORT, UPLOAD_DIR } from './env';
 import { applySchema } from './db/pool';
 import * as Uploads from './models/upload';
 import * as Courses from './models/course';
+import * as Users from './models/user';
 import { coursesRouter } from './routes/courses';
 import { pointsRouter } from './routes/points';
 import { scoutsRouter } from './routes/scouts';
@@ -18,6 +19,7 @@ import { assistantRouter } from './routes/assistant';
 import { authRouter } from './routes/auth';
 import { usersRouter } from './routes/users';
 import { attachUser } from './lib/auth';
+import { withApiKeys } from './lib/apiKeys';
 import { errorHandler } from './lib/http';
 
 async function main(): Promise<void> {
@@ -26,6 +28,12 @@ async function main(): Promise<void> {
   // Courses created before short addresses existed get one derived from their name.
   const slugged = await Courses.ensureSlugs();
   if (slugged) console.log(`Gave ${slugged} course(s) a short address`);
+  // Accounts from before usernames get one from their email (they can change it).
+  const named = await Users.ensureUsernames();
+  if (named) console.log(`Gave ${named} account(s) a username`);
+  // The switch to `<username>/<slug>` addresses: keep old links working (runs once).
+  const { frozen, adopted } = await Courses.freezeLegacySlugs();
+  if (frozen || adopted) console.log(`Kept ${frozen} old course address(es); gave ${adopted} ownerless course(s) to the admin`);
   // Files from before uploads had owners: hand each to the one author who uses it.
   const owned = await Uploads.backfillOwners(readdirSync(UPLOAD_DIR).filter((f) => !f.startsWith('.')));
   if (owned) console.log(`Gave ${owned} older file(s) an owner`);
@@ -86,12 +94,12 @@ async function main(): Promise<void> {
   app.use('/api/points', pointsRouter);
   app.use('/api/scouts', scoutsRouter);
   app.use('/api/characters', charactersRouter);
-  app.use('/api/generate', generateRouter);
-  app.use('/api/discover', discoverRouter);
-  app.use('/api/interpret', interpretRouter);
-  app.use('/api/enhance', enhanceRouter);
+  app.use('/api/generate', withApiKeys, generateRouter);
+  app.use('/api/discover', withApiKeys, discoverRouter);
+  app.use('/api/interpret', withApiKeys, interpretRouter);
+  app.use('/api/enhance', withApiKeys, enhanceRouter);
   app.use('/api/upload', uploadRouter);
-  app.use('/api/assistant', assistantRouter);
+  app.use('/api/assistant', withApiKeys, assistantRouter);
 
   app.use(errorHandler);
 

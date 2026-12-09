@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import type { Course } from '@audioworld/shared';
-import { isValidSlug, MAX_SLUG_LENGTH } from '@audioworld/shared';
+import { coursePath, isValidSlug, MAX_SLUG_LENGTH } from '@audioworld/shared';
 import { absoluteAudioUrl, api } from '../api';
 import ShareCourse, { clientBase } from './ShareCourse';
 import HelpLink from './HelpLink';
@@ -203,7 +203,9 @@ export default function CourseSettings({ course, onUpdate, onSaveSlug, onExport,
         <label className="form-field">
           <span className="label">Short address</span>
           <div className="field-row">
-            <span className="muted">{clientBase().replace(/^https?:\/\//, '')}/</span>
+            <span className="muted">
+              {clientBase().replace(/^https?:\/\//, '')}/{course.ownerUsername ? `${course.ownerUsername}/` : ''}
+            </span>
             <input
               className="input"
               value={slug}
@@ -288,6 +290,7 @@ export default function CourseSettings({ course, onUpdate, onSaveSlug, onExport,
             courseId={course.id}
             courseName={course.name}
             courseSlug={course.slug}
+            coursePath={coursePath(course)}
             published={!!course.publishedAt}
             onClose={() => setSharing(false)}
           />

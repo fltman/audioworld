@@ -2952,3 +2952,123 @@ input[type='range'] {
 .discover .section-title {
   margin-bottom: 0;
 }
+
+/* --- Account panel ------------------------------------------------------- */
+.account-page {
+  max-width: 720px;
+}
+.account-page .field-row {
+  align-items: center;
+}
+.account-page .field-row .input {
+  flex: 1;
+  min-width: 0;
+}
+.account-page a,
+.login-card a {
+  color: var(--accent);
+}
+.account-key {
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  padding: 12px;
+  margin-top: 10px;
+  display: grid;
+  gap: 8px;
+}
+.account-key__head {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  align-items: baseline;
+}
+.account-key__what {
+  margin: 0;
+  font-size: 13px;
+}
+.account-key__state {
+  font-size: 12px;
+}
+.account-key__state--own {
+  color: #6ee7a8;
+}
+.account-key__state--house {
+  color: #9ab8ff;
+}
+.account-key__state--none {
+  color: #f0b45a;
+}
+.account-storage {
+  height: 8px;
+  border-radius: 4px;
+  background: rgba(255, 255, 255, 0.08);
+  overflow: hidden;
+  margin: 8px 0;
+}
+.account-storage__fill {
+  display: block;
+  height: 100%;
+  background: var(--accent, #8b7cff);
+}
+
+/* --- Users: account controls + invite codes ------------------------------ */
+.user-card.is-disabled {
+  opacity: 0.6;
+}
+.user-card__suspended {
+  color: #f0b45a;
+}
+.user-card__controls {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  align-items: center;
+  margin-top: 6px;
+  font-size: 12px;
+}
+.user-card__quota {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+.user-card__quota .input {
+  width: 80px;
+  padding: 2px 6px;
+}
+.invites {
+  margin-top: 28px;
+}
+.invites > p {
+  font-size: 13px;
+}
+.invites__new > .input:first-child {
+  flex: 1 1 240px;
+}
+.invites__new {
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+}
+.invites__num {
+  width: 64px;
+}
+.invites__list {
+  list-style: none;
+  padding: 0;
+  margin: 12px 0 0;
+  display: grid;
+  gap: 6px;
+}
+.invites__item {
+  display: grid;
+  grid-template-columns: auto 1fr auto auto auto;
+  gap: 10px;
+  align-items: center;
+  font-size: 13px;
+}
+.invites__item.is-dead {
+  opacity: 0.5;
+}
+.account-page p.muted {
+  font-size: 13px;
+}

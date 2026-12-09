@@ -23,10 +23,12 @@ Klicka på **Save** (blir aktiv när något ändrats). Det står **Saved ✓** e
 
 ### Short address {#kort-adress}
 
-Den korta adressen är sista delen av länken till rundan, till exempel `…/kalmar-pa-fem-minuter`. Den skapas automatiskt av namnet när rundan skapas.
+Den korta adressen är sista delen av länken till rundan. Länken består av ditt användarnamn och den korta adressen, till exempel `…/anna/kalmar-pa-fem-minuter`. Den korta adressen skapas automatiskt av namnet när rundan skapas.
 
 - Ändra i fältet och klicka på **Save**. Mellanslag blir bindestreck.
-- Tillåtet: små bokstäver a–z, siffror och enkla bindestreck, 2–40 tecken. Några ord är reserverade (till exempel `admin`, `api` och `scout`), och två rundor kan inte ha samma adress.
+- Tillåtet: små bokstäver a–z, siffror och enkla bindestreck, 2–40 tecken. Några ord är reserverade (till exempel `admin`, `api` och `scout`), och två av dina egna rundor kan inte ha samma adress. Andra författare kan använda samma korta adress, eftersom deras länkar börjar med deras eget användarnamn.
+- Ditt användarnamn ändrar du under fliken **Account**. Då flyttar alla dina rundor till den nya adressen, och gamla länkar slutar fungera.
+- Rundor som fanns innan användarnamnen infördes har kvar sin gamla korta länk (`…/kalmar-pa-fem-minuter`). Den leder vidare till den nya adressen.
 
 > [!WARNING]
 > Ändrar du adressen slutar gamla länkar och QR-koder att fungera. Bestäm adressen innan du trycker något.

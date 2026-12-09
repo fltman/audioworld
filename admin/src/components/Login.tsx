@@ -1,11 +1,20 @@
 import { useState } from 'react';
 import type { User } from '@audioworld/shared';
+import { usernameFromEmail, usernameProblem } from '@audioworld/shared';
 import { api, setToken } from '../api';
+import { clientBase } from './ShareCourse';
 
 export default function Login({ onAuthed }: { onAuthed: (user: User) => void }) {
-  const [mode, setMode] = useState<'login' | 'register'>('login');
+  const [mode, setMode] = useState<'login' | 'register'>(() =>
+    new URLSearchParams(window.location.search).get('invite') ? 'register' : 'login'
+  );
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
+  const [username, setUsername] = useState('');
+  const [usernameTouched, setUsernameTouched] = useState(false);
+  // An invite link (…/admin/?invite=AW-XXXX-XXXX) opens straight on registration, code filled in.
+  const [inviteCode, setInviteCode] = useState(() => new URLSearchParams(window.location.search).get('invite') ?? '');
+  const [acceptTerms, setAcceptTerms] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -14,7 +23,10 @@ export default function Login({ onAuthed }: { onAuthed: (user: User) => void }) 
     setBusy(true);
     setError(null);
     try {
-      const res = mode === 'login' ? await api.login(email, password) : await api.register(email, password);
+      const res =
+        mode === 'login'
+          ? await api.login(email, password)
+          : await api.register({ email, password, username, inviteCode, acceptTerms });
       setToken(res.token);
       onAuthed(res.user);
     } catch (err) {
@@ -38,10 +50,36 @@ export default function Login({ onAuthed }: { onAuthed: (user: User) => void }) 
             type="email"
             autoComplete="username"
             value={email}
-            onChange={(e) => setEmail(e.currentTarget.value)}
+            onChange={(e) => {
+              const v = e.currentTarget.value;
+              setEmail(v);
+              // Suggest a username from the email until the author types their own.
+              if (mode === 'register' && !usernameTouched) setUsername(v.includes('@') ? usernameFromEmail(v) : '');
+            }}
             required
           />
         </label>
+        {mode === 'register' && (
+          <label className="form-field">
+            <span className="label">Username</span>
+            <input
+              className="input"
+              autoComplete="off"
+              spellCheck={false}
+              value={username}
+              onChange={(e) => {
+                setUsername(e.currentTarget.value.toLowerCase().replace(/\s+/g, '-'));
+                setUsernameTouched(true);
+              }}
+              required
+            />
+            <span className="muted" style={{ fontSize: 12 }}>
+              {username && usernameProblem(username)
+                ? usernameProblem(username)
+                : `Your walks: ${clientBase().replace(/^https?:\/\//, '')}/${username || 'username'}/…`}
+            </span>
+          </label>
+        )}
         <label className="form-field">
           <span className="label">Password</span>
           <input
@@ -54,9 +92,37 @@ export default function Login({ onAuthed }: { onAuthed: (user: User) => void }) 
           />
         </label>
 
+        {mode === 'register' && (
+          <>
+            <label className="form-field">
+              <span className="label">Invite code</span>
+              <input
+                className="input"
+                autoComplete="off"
+                spellCheck={false}
+                placeholder="AW-XXXX-XXXX"
+                value={inviteCode}
+                onChange={(e) => setInviteCode(e.currentTarget.value)}
+                required
+              />
+            </label>
+            <label className="check" style={{ fontSize: 13 }}>
+              <input type="checkbox" checked={acceptTerms} onChange={(e) => setAcceptTerms(e.currentTarget.checked)} />
+              I accept the{' '}
+              <a href={`${clientBase()}/terms`} target="_blank" rel="noreferrer">
+                terms of use
+              </a>
+            </label>
+          </>
+        )}
+
         {error && <div className="error">{error}</div>}
 
-        <button type="submit" className="btn btn-accent" disabled={busy}>
+        <button
+          type="submit"
+          className="btn btn-accent"
+          disabled={busy || (mode === 'register' && (!acceptTerms || !!usernameProblem(username)))}
+        >
           {busy ? '…' : mode === 'login' ? 'Sign in' : 'Register'}
         </button>
 
@@ -72,7 +138,8 @@ export default function Login({ onAuthed }: { onAuthed: (user: User) => void }) 
         </button>
         {mode === 'register' && (
           <p className="muted" style={{ fontSize: 12 }}>
-            New accounts start with no authoring access — an admin grants your role.
+            AudioWorld is in a closed beta: you need an invite code. AI features use your own
+            ElevenLabs / OpenRouter keys, added under Account after signing up.
           </p>
         )}
       </form>

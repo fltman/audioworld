@@ -9,8 +9,8 @@ import { asyncHandler } from '../lib/http';
 import { ValidationError } from '../lib/mapping';
 import { dailyQuota, rateLimit } from '../lib/rateLimit';
 import { canManageCourse, requireRole, type AuthedRequest } from '../lib/auth';
-import { OpenRouterError, openrouterConfigured } from '../lib/openrouter';
-import { ElevenError, createVoiceFromPreview, elevenConfigured } from '../lib/eleven';
+import { NO_OPENROUTER_KEY, OpenRouterError, openrouterConfigured } from '../lib/openrouter';
+import { ElevenError, NO_ELEVEN_KEY, createVoiceFromPreview, elevenConfigured } from '../lib/eleven';
 import { closeTurn, runAssistant, sanitizeHistory } from '../lib/assistant';
 import { guidesInReach } from '../lib/assistantTools';
 
@@ -114,7 +114,7 @@ assistantRouter.post(
   dailyLimit,
   asyncHandler(async (req: AuthedRequest, res) => {
     if (!openrouterConfigured()) {
-      res.status(503).json({ success: false, error: 'The AI assistant is not configured (no OpenRouter key).' });
+      res.status(503).json({ success: false, error: NO_OPENROUTER_KEY() });
       return;
     }
     const course = await manageableCourse(req, res);
@@ -209,7 +209,7 @@ assistantRouter.post(
   paidPerMinute,
   dailyLimit,
   asyncHandler(async (req: AuthedRequest, res) => {
-    if (!elevenConfigured()) throw new ElevenError('ElevenLabs is not configured on this server.', 503);
+    if (!elevenConfigured()) throw new ElevenError(NO_ELEVEN_KEY(), 503);
     const b = (req.body ?? {}) as Partial<CreateVoiceRequest>;
     const str = (v: unknown, max: number) => (typeof v === 'string' ? v.trim().slice(0, max) : '');
     const generatedVoiceId = str(b.generatedVoiceId, 200);

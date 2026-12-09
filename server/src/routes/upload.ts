@@ -7,6 +7,7 @@ import type { UploadListItem, UploadResult } from '@audioworld/shared';
 import { UPLOAD_DIR } from '../env';
 import { requireRole, type AuthUser, type AuthedRequest } from '../lib/auth';
 import { asyncHandler } from '../lib/http';
+import { StorageFullError, assertRoom } from '../lib/storage';
 import { claim, clipUsageCounts, deleteMeta, isClipPublished, isClipReferenced, metaFor, ownersOf, replaceClipUrl, setDescription } from '../models/upload';
 
 export const uploadRouter = Router();
@@ -222,9 +223,21 @@ uploadRouter.post('/', (req, res) => {
       size: req.file.size,
       mimetype: req.file.mimetype,
     };
-    claim(req.file.filename, (req as AuthedRequest).user!.id)
+    const file = req.file;
+    const user = (req as AuthedRequest).user!;
+    assertRoom(user, file.size)
+      .then(() => claim(file.filename, user.id))
       .then(() => res.status(201).json({ success: true, data }))
-      .catch(() => res.status(500).json({ success: false, error: 'Upload failed' }));
+      .catch((e: unknown) => {
+        // Over the author's storage cap (or a failed claim): don't keep the file.
+        try {
+          unlinkSync(join(UPLOAD_DIR, file.filename));
+        } catch {
+          /* already gone */
+        }
+        if (e instanceof StorageFullError) res.status(413).json({ success: false, error: e.message });
+        else res.status(500).json({ success: false, error: 'Upload failed' });
+      });
   });
 });
 
@@ -246,8 +259,20 @@ uploadRouter.post('/image', (req, res) => {
       size: req.file.size,
       mimetype: req.file.mimetype,
     };
-    claim(req.file.filename, (req as AuthedRequest).user!.id)
+    const file = req.file;
+    const user = (req as AuthedRequest).user!;
+    assertRoom(user, file.size)
+      .then(() => claim(file.filename, user.id))
       .then(() => res.status(201).json({ success: true, data }))
-      .catch(() => res.status(500).json({ success: false, error: 'Upload failed' }));
+      .catch((e: unknown) => {
+        // Over the author's storage cap (or a failed claim): don't keep the file.
+        try {
+          unlinkSync(join(UPLOAD_DIR, file.filename));
+        } catch {
+          /* already gone */
+        }
+        if (e instanceof StorageFullError) res.status(413).json({ success: false, error: e.message });
+        else res.status(500).json({ success: false, error: 'Upload failed' });
+      });
   });
 });

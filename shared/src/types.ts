@@ -311,8 +311,12 @@ export interface Course {
   backgroundInfo?: string;
   /** The superuser who owns/authored this course (null for legacy/admin-created). */
   ownerId?: string | null;
-  /** Unique, readable short address: the course is shared as `<site>/<slug>`. */
+  /** Readable short name, unique per owner: the course is shared as `<site>/<ownerUsername>/<slug>`. */
   slug?: string;
+  /** The owner's username (read-only; part of the course's address). */
+  ownerUsername?: string | null;
+  /** The old site-wide address (`<site>/<legacySlug>`) a course had before user addresses. */
+  legacySlug?: string | null;
   /** Acoustic zones (reverb + ambient beds) painted over the course area. */
   zones?: AcousticZone[];
   /** The route listeners are meant to walk, start to finish: drawn on their map to help
@@ -402,6 +406,48 @@ export interface User {
   id: string;
   email: string;
   role: Role;
+  /** Public name; the user's walks are shared at `<site>/<username>/<slug>`. */
+  username: string | null;
+  createdAt: string;
+  /** May use the site's own AI keys when they have none of their own (admins always may). */
+  houseKeys?: boolean;
+  /** Set when an admin has suspended the account (it can't sign in; its walks are hidden). */
+  disabledAt?: string | null;
+  /** Per-user storage cap in MB; null = the site default (admins are unlimited). */
+  storageQuotaMb?: number | null;
+}
+
+/** AI providers an author can bring their own key for. */
+export type ApiKeyProvider = 'elevenlabs' | 'openrouter';
+
+/** Where an author's AI calls get their key from, per provider (the key itself never leaves the server). */
+export interface ApiKeyStatus {
+  provider: ApiKeyProvider;
+  /** The author has saved a key of their own. */
+  own: boolean;
+  /** Last four characters of their key, to recognise it. */
+  last4: string | null;
+  /** Which key their calls use now: their own, the site's, or none (the feature is off). */
+  using: 'own' | 'house' | 'none';
+}
+
+/** An author's account details beyond the basic user: keys and storage. */
+export interface AccountInfo {
+  user: User;
+  keys: ApiKeyStatus[];
+  /** Whether this server can store keys (it needs its encryption secret configured). */
+  keysEnabled: boolean;
+  storage: { usedBytes: number; quotaBytes: number | null };
+}
+
+/** An invite code for the closed beta (admin view). */
+export interface InviteCode {
+  code: string;
+  note: string | null;
+  maxUses: number;
+  uses: number;
+  expiresAt: string | null;
+  revokedAt: string | null;
   createdAt: string;
 }
 

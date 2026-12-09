@@ -5,9 +5,11 @@
 Admin öppnas med en inloggningsruta, **Sign in**.
 
 - **Email** och **Password** – fyll i och klicka på **Sign in**.
-- **Need an account? Register** – växlar till **Create account**. Fyll i e-post och lösenord och klicka på **Register**. **Have an account? Sign in** växlar tillbaka.
+- **Need an account? Register** – växlar till **Create account**. **Have an account? Sign in** växlar tillbaka.
 
-Ett nytt konto har ingen behörighet att bygga rundor. Du ser då sidan **No access yet** med din e-postadress och knappen **Sign out**. Be en administratör ge dig en roll under fliken [Users](#help/anvandare).
+AudioWorld är i en sluten beta, så ett konto kräver en **inbjudningskod** från en administratör. Oftast får du en länk som öppnar registreringen med koden ifylld. Fyll i e-post, **användarnamn** (förslaget kommer från e-postadressen) och lösenord, kryssa i att du godkänner villkoren och klicka på **Register**. Kontot kan bygga rundor direkt. Se [Bjud in någon](#help/anvandare/bjud-in).
+
+Efter registreringen lägger du in dina egna AI-nycklar under fliken **Account**. Se [Egna AI-nycklar](#help/anvandare/ai-nycklar).
 
 ## Roller {#roller}
 
@@ -15,7 +17,7 @@ Ett nytt konto har ingen behörighet att bygga rundor. Du ser då sidan **No acc
 |---|---|
 | **admin** | Se och ändra alla rundor, och dela ut roller under fliken **Users**. |
 | **superuser** | Skapa rundor och ändra sina egna. Ser bara sina egna rundor i rullistan. |
-| **basic** | Ingenting i admin ännu – väntar på att få en roll. |
+| **basic** | Ingenting i admin. Bara gamla konton som inte fått någon roll. |
 
 Ljudbiblioteket (**Sounds**) är gemensamt för alla som bygger rundor. Guiderna (**Guides**) är personliga: du ser dina egna, och en admin ser allas.
 
@@ -24,7 +26,7 @@ Ljudbiblioteket (**Sounds**) är gemensamt för alla som bygger rundor. Guiderna
 Längst upp finns, från vänster till höger:
 
 - **AudioWorld Admin** – namnet.
-- **Flikarna** – **Courses**, **Sounds**, **Guides**, **Users** (bara för admin) och **Help**.
+- **Flikarna** – **Courses**, **Sounds**, **Guides**, **Users** (bara för admin), **Account** (ditt användarnamn, dina AI-nycklar och ditt lagringsutrymme) och **Help**.
 - **Rundväljaren** (bara på fliken **Courses**) – en rullista med dina rundor. Välj en runda så laddas den på kartan. Admin kommer ihåg vilken runda du hade öppen senast.
 - **+ New** – öppnar formuläret **New course** till höger. Se [Skapa en runda](#help/kom-igang/ny-runda).
 - **▶ Playtest** – startar en provlyssning av den öppna rundan. Knappen är grå tills rundan har minst en punkt. Under provlyssningen heter den **■ Stop**. Se [Provlyssna](#help/provlyssna).

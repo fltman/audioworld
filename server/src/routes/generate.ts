@@ -7,6 +7,7 @@ import { saveToLibrary } from '../lib/library';
 import {
   ElevenError,
   elevenConfigured,
+  NO_ELEVEN_KEY,
   generateSoundEffect,
   generateTts,
   listVoices,
@@ -41,7 +42,7 @@ const MAX_TTS_TEXT = 5000;
 /** Refuse early (with a clear status) when the feature isn't configured. */
 function requireConfigured(): void {
   if (!elevenConfigured()) {
-    throw new ElevenError('Audio generation is not configured (no ElevenLabs API key).', 503);
+    throw new ElevenError(NO_ELEVEN_KEY(), 503);
   }
 }
 

@@ -17,16 +17,18 @@ const slugify = (s: string): string =>
 interface Props {
   courseId: string;
   courseName: string;
-  /** The course's short address; the link falls back to `?course=<id>` without one. */
+  /** The course's short name (for the QR file name). */
   courseSlug?: string;
+  /** The course's address (`/<username>/<slug>`); the link falls back to `?course=<id>` without one. */
+  coursePath?: string | null;
   /** Unpublished walks only open for their author (and admins), signed in on the same site. */
   published: boolean;
   onClose: () => void;
 }
 
 /** A shareable deep-link + scannable QR code for one course. */
-export default function ShareCourse({ courseId, courseName, courseSlug, published, onClose }: Props) {
-  const link = courseSlug ? `${clientBase()}/${courseSlug}` : `${clientBase()}/?course=${courseId}`;
+export default function ShareCourse({ courseId, courseName, courseSlug, coursePath, published, onClose }: Props) {
+  const link = coursePath ? `${clientBase()}${coursePath}` : `${clientBase()}/?course=${courseId}`;
   const [qr, setQr] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
   const [error, setError] = useState<string | null>(null);

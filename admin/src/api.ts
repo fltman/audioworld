@@ -1,4 +1,6 @@
 import type {
+  AccountInfo,
+  ApiKeyProvider,
   ApiResponse,
   AudioPoint,
   AudioPointInput,
@@ -12,6 +14,7 @@ import type {
   CourseInput,
   DiscoveredPlace,
   ElevenVoice,
+  InviteCode,
   PlaceCategory,
   PoiInterpretation,
   Role,
@@ -115,15 +118,31 @@ function jsonBody(method: string, body: unknown): RequestInit {
 }
 
 export const api = {
-  register: (email: string, password: string) =>
-    request<AuthResult>('/api/auth/register', jsonBody('POST', { email, password })),
+  register: (input: { email: string; password: string; username: string; inviteCode: string; acceptTerms: boolean }) =>
+    request<AuthResult>('/api/auth/register', jsonBody('POST', input)),
   login: (email: string, password: string) =>
     request<AuthResult>('/api/auth/login', jsonBody('POST', { email, password })),
   me: () => request<User>('/api/auth/me'),
 
+  // Your own account: username, API keys, storage.
+  account: () => request<AccountInfo>('/api/auth/account'),
+  setUsername: (username: string) => request<User>('/api/auth/me', jsonBody('PATCH', { username })),
+  saveApiKey: (provider: ApiKeyProvider, key: string) =>
+    request<AccountInfo>(`/api/auth/keys/${provider}`, jsonBody('PUT', { key })),
+  deleteApiKey: (provider: ApiKeyProvider) =>
+    request<AccountInfo>(`/api/auth/keys/${provider}`, { method: 'DELETE' }),
+
   listUsers: () => request<User[]>('/api/users'),
   setUserRole: (id: string, role: Role) =>
     request<User>(`/api/users/${id}/role`, jsonBody('PATCH', { role })),
+  /** Admin: suspend/restore, allow the site's AI keys, set a storage cap (null = default). */
+  updateUser: (id: string, patch: { disabled?: boolean; houseKeys?: boolean; storageQuotaMb?: number | null }) =>
+    request<User>(`/api/users/${id}`, jsonBody('PATCH', patch)),
+  listInvites: () => request<InviteCode[]>('/api/users/invites/all'),
+  createInvite: (input: { note?: string; maxUses?: number; expiresInDays?: number | null }) =>
+    request<InviteCode>('/api/users/invites', jsonBody('POST', input)),
+  revokeInvite: (code: string) =>
+    request<{ code: string }>(`/api/users/invites/${encodeURIComponent(code)}`, { method: 'DELETE' }),
 
   listCourses: () => request<Course[]>('/api/courses'),
   getCourse: (id: string) => request<Course>(`/api/courses/${id}`),
@@ -135,6 +154,8 @@ export const api = {
     request<{ id: string }>(`/api/courses/${id}`, { method: 'DELETE' }),
   publishCourse: (id: string) =>
     request<Course>(`/api/courses/${id}/publish`, { method: 'POST' }),
+  unpublishCourse: (id: string) =>
+    request<Course>(`/api/courses/${id}/unpublish`, { method: 'POST' }),
   getAnalytics: (id: string) => request<CourseAnalytics>(`/api/courses/${id}/analytics`),
 
   // Export returns a raw .audioworld file (not the JSON envelope), so it bypasses request().

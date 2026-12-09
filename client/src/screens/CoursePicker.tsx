@@ -59,6 +59,10 @@ export function CoursePicker({ onPick, notice }: CoursePickerProps) {
           </li>
         ))}
       </ul>
+
+      <p className="picker__footer">
+        <a href="/terms">Terms of use</a>
+      </p>
     </div>
   );
 }

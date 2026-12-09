@@ -141,6 +141,35 @@ body {
   font-size: 15px;
   max-width: 30ch;
 }
+/* Terms of use page + the picker's footer link. */
+.terms__body {
+  max-width: 62ch;
+  line-height: 1.55;
+  font-size: 15px;
+  color: var(--text, #e8e8f0);
+}
+.terms__body h2 {
+  font-size: 16px;
+  margin: 18px 0 6px;
+}
+.terms__body p,
+.terms__body ul {
+  margin: 0 0 8px;
+  color: var(--muted);
+}
+.terms__body ul {
+  padding-left: 20px;
+}
+.terms__body li {
+  margin-bottom: 6px;
+}
+.picker__footer {
+  margin: 8px 0 0;
+  font-size: 13px;
+}
+.picker__footer a {
+  color: var(--muted);
+}
 .course-list {
   list-style: none;
   margin: 0;

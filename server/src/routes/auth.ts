@@ -1,9 +1,16 @@
 import { Router } from 'express';
-import type { Credentials } from '@audioworld/shared';
+import type { AccountInfo, ApiKeyProvider, Credentials } from '@audioworld/shared';
+import { usernameProblem } from '@audioworld/shared';
+import { pool } from '../db/pool';
+import { deleteKey, keyStatus, PROVIDERS, saveKey } from '../lib/apiKeys';
+import { secretsEnabled } from '../lib/secrets';
+import { quotaBytes, usedBytes } from '../lib/storage';
+import { consumeInvite } from '../models/invite';
 import { asyncHandler } from '../lib/http';
 import { ValidationError } from '../lib/mapping';
 import { rateLimit } from '../lib/rateLimit';
 import {
+  forgetUser,
   hashPassword,
   needsRehash,
   requireAuth,
@@ -39,16 +46,51 @@ function readCreds(body: unknown, requireStrong: boolean): Credentials {
   return { email, password };
 }
 
+/** A username from a form field, validated (lowercased; ValidationError says why not). */
+function readUsername(v: unknown): string {
+  const u = typeof v === 'string' ? v.trim().toLowerCase() : '';
+  const problem = usernameProblem(u);
+  if (problem) throw new ValidationError(`Username: ${problem}`);
+  return u;
+}
+
+// Closed beta: an account needs an invite code (from an admin), a username — the walk's
+// address is `<site>/<username>/<walk>` — and acceptance of the terms. Invited accounts
+// can author (superuser) straight away.
 authRouter.post(
   '/register',
   authLimiter,
   asyncHandler(async (req, res) => {
     const { email, password } = readCreds(req.body, true);
+    const b = (req.body ?? {}) as Record<string, unknown>;
+    const username = readUsername(b.username);
+    const code = typeof b.inviteCode === 'string' ? b.inviteCode : '';
+    if (!code.trim()) throw new ValidationError('An invite code is required');
+    if (b.acceptTerms !== true) throw new ValidationError('Please accept the terms of use');
     if (await Users.findByEmailWithHash(email)) {
       throw new ValidationError('An account with that email already exists');
     }
-    // New sign-ups start as 'basic' (no authoring privileges until an admin promotes them).
-    const user = await Users.createUser(email, await hashPassword(password), 'basic');
+    if (await Users.usernameInUse(username)) throw Users.usernameTaken();
+    const hash = await hashPassword(password);
+    const client = await pool.connect();
+    let user;
+    try {
+      await client.query('BEGIN');
+      if (!(await consumeInvite(client, code))) {
+        throw new ValidationError('That invite code is not valid (used up, expired or mistyped)');
+      }
+      user = await Users.createUser(email, hash, 'superuser', username, true, client);
+      await client.query('COMMIT');
+    } catch (e) {
+      await client.query('ROLLBACK').catch(() => {});
+      // Two sign-ups racing for the same email: the unique index catches the second.
+      if ((e as { code?: string }).code === '23505' && (e as { constraint?: string }).constraint === 'users_email_key') {
+        throw new ValidationError('An account with that email already exists');
+      }
+      throw e;
+    } finally {
+      client.release();
+    }
     res.status(201).json({ success: true, data: { token: signToken(user), user } });
   })
 );
@@ -62,6 +104,10 @@ authRouter.post(
     const ok = await verifyPassword(password, row ? row.password_hash : await DUMMY_HASH);
     if (!row || !ok) {
       res.status(401).json({ success: false, error: 'Invalid email or password' });
+      return;
+    }
+    if (row.disabled_at) {
+      res.status(403).json({ success: false, error: 'This account has been suspended. Contact the site admin.' });
       return;
     }
     // Older accounts were hashed at a lower cost: bring them up to date now we have the password.
@@ -81,5 +127,69 @@ authRouter.get(
       return;
     }
     res.json({ success: true, data: user });
+  })
+);
+
+/** Everything the Account page shows: who you are, your API keys and your storage. */
+async function accountInfo(req: AuthedRequest): Promise<AccountInfo | null> {
+  const me = req.user!;
+  const user = await Users.findById(me.id);
+  if (!user) return null;
+  const [keys, used, quota] = await Promise.all([keyStatus(me), usedBytes(me.id), quotaBytes(me)]);
+  return { user, keys, keysEnabled: secretsEnabled(), storage: { usedBytes: used, quotaBytes: quota } };
+}
+
+authRouter.get(
+  '/account',
+  requireAuth,
+  asyncHandler(async (req: AuthedRequest, res) => {
+    const data = await accountInfo(req);
+    if (!data) return void res.status(401).json({ success: false, error: 'Account not found' });
+    res.json({ success: true, data });
+  })
+);
+
+// Change your username. Your walks move to the new address (old `<username>/…` links stop working).
+authRouter.patch(
+  '/me',
+  requireAuth,
+  asyncHandler(async (req: AuthedRequest, res) => {
+    const b = (req.body ?? {}) as Record<string, unknown>;
+    if (b.username === undefined) throw new ValidationError('Nothing to change');
+    const username = readUsername(b.username);
+    if (await Users.usernameInUse(username, req.user!.id)) throw Users.usernameTaken();
+    const user = await Users.setUsername(req.user!.id, username);
+    forgetUser(req.user!.id);
+    res.json({ success: true, data: user });
+  })
+);
+
+const readProvider = (v: string): ApiKeyProvider => {
+  if (!(PROVIDERS as string[]).includes(v)) throw new ValidationError('Unknown provider');
+  return v as ApiKeyProvider;
+};
+
+// Save your own key for a provider. It is encrypted at rest and never sent back.
+authRouter.put(
+  '/keys/:provider',
+  requireAuth,
+  authLimiter,
+  asyncHandler(async (req: AuthedRequest, res) => {
+    const provider = readProvider(req.params.provider);
+    const key = typeof (req.body as { key?: unknown })?.key === 'string' ? (req.body as { key: string }).key.trim() : '';
+    if (key.length < 20 || key.length > 300 || /\s/.test(key)) {
+      throw new ValidationError('That does not look like an API key');
+    }
+    await saveKey(req.user!.id, provider, key);
+    res.json({ success: true, data: await accountInfo(req) });
+  })
+);
+
+authRouter.delete(
+  '/keys/:provider',
+  requireAuth,
+  asyncHandler(async (req: AuthedRequest, res) => {
+    await deleteKey(req.user!.id, readProvider(req.params.provider));
+    res.json({ success: true, data: await accountInfo(req) });
   })
 );

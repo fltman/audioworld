@@ -1,16 +1,18 @@
 import { useEffect, useState } from 'react';
 import type { Course } from '@audioworld/shared';
-import { isValidSlug } from '@audioworld/shared';
+import { coursePath, isValidSlug, isValidUsername } from '@audioworld/shared';
 import { CoursePicker } from './screens/CoursePicker';
 import { StartGate } from './screens/StartGate';
 import { Experience } from './screens/Experience';
 import { Scout } from './screens/Scout';
-import { getCourseBySlug } from './api';
+import { getCourseByPath, getCourseBySlug } from './api';
+import { Terms } from './screens/Terms';
 import type { ExperienceEngine } from './services/experience';
 
 type Phase =
   | { name: 'picker'; notice?: string }
-  | { name: 'resolving'; slug: string }
+  | { name: 'resolving'; address: Address }
+  | { name: 'terms' }
   | { name: 'gate'; courseId: string; course: Course | null }
   | { name: 'experience'; engine: ExperienceEngine; course: Course };
 
@@ -21,23 +23,32 @@ const PREFER_SIM = PARAMS.get('sim') === '1';
 // and storage/cache keys, so it must not be attacker-shaped free text).
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
-/** A course's short address in the path (`/trettio-spann`), or null. */
-function pathSlug(): string | null {
-  const m = /^\/([A-Za-z0-9-]+)\/?$/.exec(window.location.pathname);
-  const slug = m?.[1]?.toLowerCase();
-  return slug && isValidSlug(slug) ? slug : null;
+/** A walk's address: `/<username>/<slug>`, or an old site-wide `/<slug>` (from before user addresses). */
+type Address = { username: string; slug: string } | { username: null; slug: string };
+
+function pathAddress(): Address | null {
+  const parts = window.location.pathname.split('/').filter(Boolean).map((p) => p.toLowerCase());
+  if (parts.length === 2 && isValidUsername(parts[0]!) && isValidSlug(parts[1]!)) {
+    return { username: parts[0]!, slug: parts[1]! };
+  }
+  if (parts.length === 1 && isValidSlug(parts[0]!)) return { username: null, slug: parts[0]! };
+  return null;
 }
+
+const showsAt = (a: Address) => (a.username ? `/${a.username}/${a.slug}` : `/${a.slug}`);
 
 function initialPhase(): Phase {
   const courseId = PARAMS.get('course');
   if (courseId && UUID_RE.test(courseId)) return { name: 'gate', courseId, course: null };
-  const slug = pathSlug();
-  return slug ? { name: 'resolving', slug } : { name: 'picker' };
+  if (window.location.pathname.replace(/\/+$/, '') === '/terms') return { name: 'terms' };
+  const address = pathAddress();
+  return address ? { name: 'resolving', address } : { name: 'picker' };
 }
 
-/** Keep the address bar on the open course's short address (so it is the share link), or `/`. */
+/** Keep the address bar on the open course's address (so it is the share link), or `/`.
+ *  An old `/<slug>` link lands on the walk's current `/<username>/<slug>`. */
 function showAddress(course: Course | null): void {
-  const path = course?.slug ? `/${course.slug}` : '/';
+  const path = (course && coursePath(course)) ?? '/';
   try {
     window.history.replaceState(null, '', PREFER_SIM ? `${path}?sim=1` : path);
   } catch {
@@ -50,26 +61,45 @@ export default function App() {
   // Field-scouting is a separate authoring flow reached at ?scout — it has its own login.
   const [scouting, setScouting] = useState(() => PARAMS.get('scout') !== null);
 
-  // A short address opens its course straight at the start gate.
-  const resolvingSlug = phase.name === 'resolving' ? phase.slug : null;
+  // An address opens its course straight at the start gate.
+  const resolving = phase.name === 'resolving' ? phase.address : null;
+  const resolvingKey = resolving ? showsAt(resolving) : null;
   useEffect(() => {
-    if (!resolvingSlug) return;
+    if (!resolving) return;
     let live = true;
-    getCourseBySlug(resolvingSlug)
-      .then((course) => live && setPhase({ name: 'gate', courseId: course.id, course }))
+    const lookup = resolving.username
+      ? getCourseByPath(resolving.username, resolving.slug)
+      : getCourseBySlug(resolving.slug);
+    lookup
+      .then((course) => {
+        if (!live) return;
+        showAddress(course);
+        setPhase({ name: 'gate', courseId: course.id, course });
+      })
       .catch(() => {
         if (!live) return;
         showAddress(null);
-        setPhase({ name: 'picker', notice: `There is no walk at /${resolvingSlug} — pick one below.` });
+        setPhase({ name: 'picker', notice: `There is no walk at ${showsAt(resolving)} — pick one below.` });
       });
     return () => {
       live = false;
     };
-  }, [resolvingSlug]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [resolvingKey]);
 
   if (scouting) return <Scout onExit={() => setScouting(false)} />;
 
   switch (phase.name) {
+    case 'terms':
+      return (
+        <Terms
+          onBack={() => {
+            showAddress(null);
+            setPhase({ name: 'picker' });
+          }}
+        />
+      );
+
     case 'resolving':
       return (
         <div className="screen screen--picker">

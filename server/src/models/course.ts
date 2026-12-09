@@ -78,6 +78,10 @@ interface CourseRow {
   route: Coordinates[] | null;
   published: PublishedSnapshot | null;
   slug: string | null;
+  legacy_slug: string | null;
+  /** Joined from users: the owner's username, and whether the owner is suspended. */
+  owner_username?: string | null;
+  owner_disabled?: boolean | null;
   created_at: Date;
   updated_at: Date;
 }
@@ -101,6 +105,8 @@ function rowToCourse(row: CourseRow): Course {
     backgroundInfo: row.background_info || undefined,
     ownerId: row.owner_id ?? null,
     slug: row.slug ?? undefined,
+    ownerUsername: row.owner_username ?? null,
+    legacySlug: row.legacy_slug ?? null,
     showStartWayfinding: row.show_start_wayfinding,
     eyesUp: row.eyes_up,
     zones: row.zones ?? [],
@@ -109,8 +115,24 @@ function rowToCourse(row: CourseRow): Course {
     createdAt: row.created_at.toISOString(),
     updatedAt: row.updated_at.toISOString(),
   };
-  snapshots.set(course, row.published ?? null);
+  // A suspended owner's walks are off the air: the public sees no published version.
+  snapshots.set(course, row.owner_disabled ? null : (row.published ?? null));
   return course;
+}
+
+/** Course columns plus the owner's username / suspension, for reads. */
+const SELECT_COURSE = `SELECT c.*, u.username AS owner_username, (u.disabled_at IS NOT NULL) AS owner_disabled
+  FROM courses c LEFT JOIN users u ON u.id = c.owner_id`;
+
+/** Wrap a write that RETURNs course rows so the result carries the owner columns too. */
+const withOwner = (sql: string) =>
+  `WITH c AS (${sql}) SELECT c.*, u.username AS owner_username, (u.disabled_at IS NOT NULL) AS owner_disabled
+   FROM c LEFT JOIN users u ON u.id = c.owner_id`;
+
+/** Take a course off the air: listeners can no longer open it (the author keeps the draft). */
+export async function unpublish(id: string): Promise<Course | null> {
+  const { rows } = await pool.query<CourseRow>(withOwner('UPDATE courses SET published = NULL WHERE id = $1 RETURNING *'), [id]);
+  return rows[0] ? rowToCourse(rows[0]) : null;
 }
 
 /** Freeze a playable snapshot as the published version. */
@@ -118,7 +140,7 @@ export async function publish(id: string, snapshot: PublishedSnapshot): Promise<
   // Publishing is not a content edit — leave updated_at alone so a freshly published
   // course reads as "no unpublished changes" (publishedAt >= updatedAt).
   const { rows } = await pool.query<CourseRow>(
-    'UPDATE courses SET published = $1 WHERE id = $2 RETURNING *',
+    withOwner('UPDATE courses SET published = $1 WHERE id = $2 RETURNING *'),
     [JSON.stringify(snapshot), id]
   );
   return rows[0] ? rowToCourse(rows[0]) : null;
@@ -128,44 +150,86 @@ export async function publish(id: string, snapshot: PublishedSnapshot): Promise<
 export async function getWithSnapshot(
   id: string
 ): Promise<{ course: Course; snapshot: PublishedSnapshot | null } | null> {
-  const { rows } = await pool.query<CourseRow>('SELECT * FROM courses WHERE id = $1', [id]);
-  return rows[0] ? { course: rowToCourse(rows[0]), snapshot: rows[0].published ?? null } : null;
+  const { rows } = await pool.query<CourseRow>(`${SELECT_COURSE} WHERE c.id = $1`, [id]);
+  if (!rows[0]) return null;
+  const course = rowToCourse(rows[0]);
+  return { course, snapshot: snapshotFor(course) };
 }
 
 export async function listCourses({ publishedOnly = false } = {}): Promise<Course[]> {
   // Bounded so the public list endpoint can't return an unbounded payload.
   const { rows } = await pool.query<CourseRow>(
-    `SELECT * FROM courses ${publishedOnly ? 'WHERE published IS NOT NULL' : ''}
-     ORDER BY created_at ASC LIMIT 1000`
+    `${SELECT_COURSE} ${publishedOnly ? 'WHERE c.published IS NOT NULL AND u.disabled_at IS NULL' : ''}
+     ORDER BY c.created_at ASC LIMIT 1000`
   );
   return rows.map(rowToCourse);
 }
 
-/** The course shared under a short address, or null. */
-export async function getBySlug(slug: string): Promise<Course | null> {
-  const { rows } = await pool.query<CourseRow>('SELECT * FROM courses WHERE slug = $1', [slug]);
+/** The course an old site-wide link (`<site>/<slug>`) pointed at, or null. */
+export async function getByLegacySlug(slug: string): Promise<Course | null> {
+  const { rows } = await pool.query<CourseRow>(`${SELECT_COURSE} WHERE c.legacy_slug = $1`, [slug]);
   return rows[0] ? rowToCourse(rows[0]) : null;
+}
+
+/** The course at `<site>/<username>/<slug>`, or null. */
+export async function getByPath(username: string, slug: string): Promise<Course | null> {
+  const { rows } = await pool.query<CourseRow>(`${SELECT_COURSE} WHERE u.username = $1 AND c.slug = $2`, [
+    username,
+    slug,
+  ]);
+  return rows[0] ? rowToCourse(rows[0]) : null;
+}
+
+/**
+ * One-off, at the switch to per-user addresses: remember every course's current site-wide
+ * address so links already shared keep resolving, and give ownerless courses to the first
+ * admin (a course needs an owner to have a `<username>/<slug>` address).
+ */
+export async function freezeLegacySlugs(): Promise<{ frozen: number; adopted: number }> {
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+    const { rowCount: done } = await client.query(
+      `INSERT INTO app_migrations (name) VALUES ('legacy-slugs') ON CONFLICT DO NOTHING`
+    );
+    if (!done) {
+      await client.query('ROLLBACK');
+      return { frozen: 0, adopted: 0 };
+    }
+    const frozen = await client.query('UPDATE courses SET legacy_slug = slug WHERE legacy_slug IS NULL AND slug IS NOT NULL');
+    const adopted = await client.query(
+      `UPDATE courses SET owner_id = (SELECT id FROM users WHERE role = 'admin' ORDER BY created_at ASC LIMIT 1)
+       WHERE owner_id IS NULL AND EXISTS (SELECT 1 FROM users WHERE role = 'admin')`
+    );
+    await client.query('COMMIT');
+    return { frozen: frozen.rowCount ?? 0, adopted: adopted.rowCount ?? 0 };
+  } catch (e) {
+    await client.query('ROLLBACK').catch(() => {});
+    throw e;
+  } finally {
+    client.release();
+  }
 }
 
 /** A short-address clash, surfaced to the client as 409 by the error middleware. */
 const slugTaken = (slug: string) =>
-  Object.assign(new Error(`The short address "${slug}" is already used by another course`), { status: 409 });
+  Object.assign(new Error(`You already have a walk at "${slug}" — pick another short name`), { status: 409 });
 
 const isSlugClash = (e: unknown): boolean =>
   (e as { code?: string; constraint?: string })?.code === '23505' &&
-  (e as { constraint?: string }).constraint === 'courses_slug_idx';
+  (e as { constraint?: string }).constraint === 'courses_owner_slug_idx';
 
 /** A free short address: `base`, else `base-2`, `base-3`, … (`exceptId`'s own slug doesn't count).
  *  A long base is shortened to fit the suffix, so the candidates themselves are looked up
  *  (a `base-%` pattern would miss the shortened ones and hand out the same slug twice). */
-async function freeSlug(base: string, exceptId: string | null = null): Promise<string> {
+async function freeSlug(base: string, ownerId: string | null, exceptId: string | null = null): Promise<string> {
   const candidate = (n: number) =>
     n === 1 ? base : `${base.slice(0, MAX_SLUG_LENGTH - 1 - String(n).length).replace(/-+$/, '')}-${n}`;
   for (let from = 1; from < 10_000; from += 200) {
     const batch = Array.from({ length: 200 }, (_, i) => candidate(from + i));
     const { rows } = await pool.query<{ slug: string }>(
-      'SELECT slug FROM courses WHERE slug = ANY($1) AND id IS DISTINCT FROM $2',
-      [batch, exceptId]
+      'SELECT slug FROM courses WHERE slug = ANY($1) AND id IS DISTINCT FROM $2 AND owner_id IS NOT DISTINCT FROM $3',
+      [batch, exceptId, ownerId]
     );
     const taken = new Set(rows.map((r) => r.slug));
     const free = batch.find((s) => !taken.has(s));
@@ -174,31 +238,31 @@ async function freeSlug(base: string, exceptId: string | null = null): Promise<s
   throw slugTaken(base);
 }
 
-/** Whether another course already uses `slug`. */
-async function slugInUse(slug: string, exceptId: string | null): Promise<boolean> {
-  const { rows } = await pool.query('SELECT 1 FROM courses WHERE slug = $1 AND id IS DISTINCT FROM $2', [
-    slug,
-    exceptId,
-  ]);
+/** Whether another of this owner's courses already uses `slug` (short names are per owner). */
+async function slugInUse(slug: string, ownerId: string | null, exceptId: string | null): Promise<boolean> {
+  const { rows } = await pool.query(
+    'SELECT 1 FROM courses WHERE slug = $1 AND id IS DISTINCT FROM $2 AND owner_id IS NOT DISTINCT FROM $3',
+    [slug, exceptId, ownerId]
+  );
   return rows.length > 0;
 }
 
 /** Give every course that has no short address one, derived from its name (run at boot). */
 export async function ensureSlugs(): Promise<number> {
-  const { rows } = await pool.query<{ id: string; name: string }>(
-    'SELECT id, name FROM courses WHERE slug IS NULL ORDER BY created_at ASC'
+  const { rows } = await pool.query<{ id: string; name: string; owner_id: string | null }>(
+    'SELECT id, name, owner_id FROM courses WHERE slug IS NULL ORDER BY created_at ASC'
   );
   for (const r of rows) {
-    await pool.query('UPDATE courses SET slug = $1 WHERE id = $2', [await freeSlug(slugify(r.name), r.id), r.id]);
+    await pool.query('UPDATE courses SET slug = $1 WHERE id = $2', [
+      await freeSlug(slugify(r.name), r.owner_id, r.id),
+      r.id,
+    ]);
   }
   return rows.length;
 }
 
 export async function getCourse(id: string): Promise<Course | null> {
-  const { rows } = await pool.query<CourseRow>(
-    'SELECT * FROM courses WHERE id = $1',
-    [id]
-  );
+  const { rows } = await pool.query<CourseRow>(`${SELECT_COURSE} WHERE c.id = $1`, [id]);
   return rows[0] ? rowToCourse(rows[0]) : null;
 }
 
@@ -206,15 +270,15 @@ export async function createCourse(
   input: CourseInput,
   ownerId: string | null = null
 ): Promise<Course> {
-  if (input.slug && (await slugInUse(input.slug, null))) throw slugTaken(input.slug);
+  if (input.slug && (await slugInUse(input.slug, ownerId, null))) throw slugTaken(input.slug);
   // An auto-derived address can still race another insert; retry with the next free one.
   for (let attempt = 0; ; attempt++) {
-    const slug = input.slug ?? (await freeSlug(slugify(input.name)));
+    const slug = input.slug ?? (await freeSlug(slugify(input.name), ownerId));
     try {
       const { rows } = await pool.query<CourseRow>(
-        `INSERT INTO courses
+        withOwner(`INSERT INTO courses
            (name, description, owner_id, show_start_wayfinding, eyes_up, zones, slug, image_url, idea, background_info, route)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11) RETURNING *`,
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11) RETURNING *`),
         [
           input.name,
           input.description ?? null,
@@ -244,10 +308,13 @@ export async function updateCourse(
   // COALESCE: a null param (field omitted in the input) keeps the stored value, so a
   // partial update never wipes description/flag. An explicit "" / false still applies.
   // The short address only changes when one is given — renaming a course keeps its link.
-  if (input.slug && (await slugInUse(input.slug, id))) throw slugTaken(input.slug);
+  if (input.slug) {
+    const { rows: own } = await pool.query<{ owner_id: string | null }>('SELECT owner_id FROM courses WHERE id = $1', [id]);
+    if (own[0] && (await slugInUse(input.slug, own[0].owner_id, id))) throw slugTaken(input.slug);
+  }
   try {
     const { rows } = await pool.query<CourseRow>(
-      `UPDATE courses SET
+      withOwner(`UPDATE courses SET
          name = $1,
          description = COALESCE($2, description),
          show_start_wayfinding = COALESCE($3, show_start_wayfinding),
@@ -260,7 +327,7 @@ export async function updateCourse(
          -- [] clears the route (stored as NULL); null leaves it unchanged.
          route = CASE WHEN $11::jsonb IS NULL THEN route WHEN $11::jsonb = '[]'::jsonb THEN NULL ELSE $11::jsonb END,
          updated_at = now()
-       WHERE id = $7 RETURNING *`,
+       WHERE id = $7 RETURNING *`),
       [
         input.name,
         input.description ?? null,
