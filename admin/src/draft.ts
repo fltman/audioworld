@@ -19,6 +19,9 @@ import { isPathType } from './pointTypes';
  * the correct discriminated-union member on save.
  */
 export interface DraftState {
+  /** Unique per opened draft, so slow work (a render, an upload) that finishes after the
+   *  author has moved to another point can tell it no longer applies. */
+  uid: string;
   /** Id of the point being edited, or null for a brand-new point. */
   editingId: string | null;
   /** updatedAt of the saved point this draft was opened from (null for a new point). */
@@ -139,6 +142,7 @@ const dirFields = (d: DraftState): { facing?: number; spread?: number } =>
 
 export function freshDraft(type: PointType, courseId: string): DraftState {
   return {
+    uid: crypto.randomUUID(),
     editingId: null,
     baseUpdatedAt: null,
     courseId,
@@ -167,6 +171,7 @@ export function freshDraft(type: PointType, courseId: string): DraftState {
 
 export function pointToDraft(point: AudioPoint): DraftState {
   const base: DraftState = {
+    uid: crypto.randomUUID(),
     editingId: point.id,
     baseUpdatedAt: point.updatedAt ?? null,
     courseId: point.courseId,

@@ -1,6 +1,10 @@
 import type { AudioPoint } from '@audioworld/shared';
 import { pool } from '../db/pool';
-import { pointInputToColumns, rowToPoint, type PointRow } from '../lib/mapping';
+import { pointInputToColumns, rowToPoint, ValidationError, type PointRow } from '../lib/mapping';
+
+/** Most points one walk may hold — the same as an export/import bundle carries, and far past
+ *  any walk built so far. Keeps the flight check (run on every publish) fast. */
+export const MAX_POINTS_PER_COURSE = 500;
 
 /** Mark the parent course as edited, so any point change (incl. deletion — which
  *  leaves no signal on a surviving row) shows up as "unpublished changes". */
@@ -9,7 +13,7 @@ async function touchCourse(courseId: string): Promise<void> {
 }
 
 export async function listByCourse(courseId: string): Promise<AudioPoint[]> {
-  // Bounded: a course far past any sane point count won't return an unbounded payload.
+  // Bounded (creation caps a walk at MAX_POINTS_PER_COURSE; older walks can't be past it).
   const { rows } = await pool.query<PointRow>(
     'SELECT * FROM audio_points WHERE course_id = $1 ORDER BY created_at ASC LIMIT 5000',
     [courseId]
@@ -28,6 +32,13 @@ export async function get(id: string): Promise<AudioPoint | null> {
 /** Create a point; `courseId` from the route always wins over any body value. */
 export async function create(courseId: string, input: unknown): Promise<AudioPoint> {
   const c = pointInputToColumns(input, courseId);
+  const { rows: countRows } = await pool.query<{ n: number }>(
+    'SELECT count(*)::int AS n FROM audio_points WHERE course_id = $1',
+    [c.course_id]
+  );
+  if ((countRows[0]?.n ?? 0) >= MAX_POINTS_PER_COURSE) {
+    throw new ValidationError(`A walk can hold at most ${MAX_POINTS_PER_COURSE} points.`);
+  }
   const { rows } = await pool.query<PointRow>(
     `INSERT INTO audio_points
        (course_id, name, type, audio_kind, audio_url, audio_title,

@@ -93,6 +93,9 @@ export function flightCheck(points: AudioPoint[], zones?: AcousticZone[]): Fligh
 
 /** Beyond this many crossroad combinations, skip the exclusive-choice analysis. */
 const MAX_WORLDS = 1024;
+/** …or when combinations × points passes this: each combination re-walks every point until
+ *  nothing changes, and the check runs on the server during every publish. */
+const MAX_WORLD_WORK = 100_000;
 
 /**
  * Which flags can be raised, and which points can trigger, in at least one way the
@@ -111,7 +114,7 @@ function flagWorlds(points: AudioPoint[]): {
   const names = [...groups.keys()];
   let count = 1;
   for (const n of names) count *= groups.get(n)!.length + 1;
-  const exact = count <= MAX_WORLDS;
+  const exact = count <= MAX_WORLDS && count * points.length <= MAX_WORLD_WORK;
 
   const settableAnywhere = new Set<string>();
   const reachableAnywhere = new Set<string>();

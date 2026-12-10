@@ -94,13 +94,66 @@ function readAsset(url: string): CourseBundleAsset | null {
   };
 }
 
+/** What one bundle may hold — export refuses past it, import accepts up to it, so anything
+ *  exported can be imported again. Also keeps one export from exhausting server memory. */
+export const BUNDLE_MAX_POINTS = 500;
+export const BUNDLE_MAX_ASSETS = 500;
+export const BUNDLE_MAX_AUDIO_BYTES = 100 * 1024 * 1024;
+export const BUNDLE_MAX_ASSET_BYTES = 25 * 1024 * 1024;
+
+/** Thrown when a course is too big to export as one file (413, a clear message). */
+export class BundleTooLargeError extends Error {
+  readonly status = 413;
+}
+
+/** Size on disk of a `/uploads/...` file, or 0 when missing/suspicious (it's skipped then). */
+function assetSize(url: string): number {
+  const filename = url.slice(UPLOADS_PREFIX.length);
+  if (basename(filename) !== filename) return 0;
+  const full = join(UPLOAD_DIR, filename);
+  try {
+    const st = statSync(full);
+    return st.isFile() ? st.size : 0;
+  } catch {
+    return 0;
+  }
+}
+
+/** The `/uploads/...` urls among these whose file is gone (e.g. a clip deleted from the
+ *  library) — publishing them would give listeners silence. */
+export function missingUploads(urls: string[]): string[] {
+  return [...new Set(urls)].filter((u) => u.startsWith(UPLOADS_PREFIX) && assetSize(u) === 0);
+}
+
 /** Build a self-contained bundle for a course + its points (reads asset files). */
 export function buildBundle(course: Course, points: AudioPoint[]): CourseBundle {
   const zones = course.zones ?? [];
-  const assets = [...collectAssetUrls(points, zones), ...(course.imageUrl ? [course.imageUrl] : [])]
-    .filter((u) => u.startsWith(UPLOADS_PREFIX))
-    .map(readAsset)
-    .filter((a): a is CourseBundleAsset => a !== null);
+  const urls = [
+    ...new Set([...collectAssetUrls(points, zones), ...(course.imageUrl ? [course.imageUrl] : [])]),
+  ].filter((u) => u.startsWith(UPLOADS_PREFIX));
+  // Check the limits from file sizes before reading anything into memory.
+  if (points.length > BUNDLE_MAX_POINTS) {
+    throw new BundleTooLargeError(`This walk has ${points.length} points; an export holds at most ${BUNDLE_MAX_POINTS}.`);
+  }
+  if (urls.length > BUNDLE_MAX_ASSETS) {
+    throw new BundleTooLargeError(`This walk uses ${urls.length} files; an export holds at most ${BUNDLE_MAX_ASSETS}.`);
+  }
+  let bytes = 0;
+  for (const u of urls) {
+    const size = assetSize(u);
+    if (size > BUNDLE_MAX_ASSET_BYTES) {
+      throw new BundleTooLargeError(
+        `${u.slice(UPLOADS_PREFIX.length)} is ${Math.round(size / 1048576)} MB; an export takes files up to ${BUNDLE_MAX_ASSET_BYTES / 1048576} MB.`
+      );
+    }
+    bytes += size;
+  }
+  if (bytes > BUNDLE_MAX_AUDIO_BYTES) {
+    throw new BundleTooLargeError(
+      `This walk's sound files total ${Math.round(bytes / 1048576)} MB; an export holds at most ${BUNDLE_MAX_AUDIO_BYTES / 1048576} MB.`
+    );
+  }
+  const assets = urls.map(readAsset).filter((a): a is CourseBundleAsset => a !== null);
   return {
     format: 'audioworld-course',
     version: 1,

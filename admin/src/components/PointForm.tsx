@@ -50,7 +50,9 @@ function measureAudioDuration(url: string, timeoutMs = 4000): Promise<number | n
 
 interface Props {
   draft: DraftState;
-  onChange: (patch: Partial<DraftState>) => void;
+  /** A patch, or a function of the latest draft — use the function form for anything that
+   *  lands after an await (render, upload), so edits made meanwhile aren't overwritten. */
+  onChange: (patch: Partial<DraftState> | ((d: DraftState) => Partial<DraftState>)) => void;
   onSave: () => void;
   onCancel: () => void;
   onDelete: () => void;
@@ -147,7 +149,7 @@ export default function PointForm(props: Props) {
     try {
       const extract = await wikipediaExtract(wikiRef);
       if (extract) {
-        onChange({ audio: { ...audio, description: `${extract}\n\n(Wikipedia: ${wikiRef})` } });
+        onChange((d) => ({ audio: { ...d.audio, description: `${extract}\n\n(Wikipedia: ${wikiRef})` } }));
       }
     } finally {
       setFetchingWiki(false);
@@ -157,13 +159,20 @@ export default function PointForm(props: Props) {
     ? pathVertexTimes(draft.path, draft.speed, draft.stops)
     : [];
 
-  const upsertStop = (index: number, patch: Partial<PathStop>) => {
-    const exists = draft.stops.some((s) => s.index === index);
-    const stops = exists
-      ? draft.stops.map((s) => (s.index === index ? { ...s, ...patch } : s))
-      : [...draft.stops, { index, dwellSec: 0, ...patch }];
-    onChange({ stops });
-  };
+  // Applied to the latest draft, so a slow render of one stop can't undo edits to another.
+  const upsertStop = (
+    index: number,
+    patch: Partial<PathStop> | ((stop: PathStop | undefined) => Partial<PathStop>)
+  ) =>
+    onChange((d) => {
+      const cur = d.stops.find((s) => s.index === index);
+      const p = typeof patch === 'function' ? patch(cur) : patch;
+      return {
+        stops: cur
+          ? d.stops.map((s) => (s.index === index ? { ...s, ...p } : s))
+          : [...d.stops, { index, dwellSec: 0, ...p }],
+      };
+    });
 
   // The current clip's player (only when there IS a clip).
   const clipPlayer = audio.url.trim() ? (
@@ -316,14 +325,14 @@ export default function PointForm(props: Props) {
             persona. Path types voice per stop / via an assigned guide instead. */}
         {!isPathType(draft.type) && (
           <PointNarrate
-            key={draft.editingId ?? 'new'}
+            key={draft.uid}
             characters={props.characters}
             audio={audio}
             voices={voices}
             ttsOff={ttsOff}
             initialText={audio.description || draft.name}
             title={draft.name}
-            onGenerated={(a) => onChange({ audio: a })}
+            onGenerated={(a) => onChange((d) => ({ audio: { ...d.audio, kind: a.kind, url: a.url } }))}
           />
         )}
 
@@ -343,10 +352,13 @@ export default function PointForm(props: Props) {
 
         {(() => {
           const variants: LocalizedClip[] = audio.variants ?? [];
-          const setVariants = (vs: LocalizedClip[]) =>
-            onChange({ audio: { ...audio, variants: vs.length ? vs : undefined } });
+          const setVariants = (f: (vs: LocalizedClip[]) => LocalizedClip[]) =>
+            onChange((d) => {
+              const vs = f(d.audio.variants ?? []);
+              return { audio: { ...d.audio, variants: vs.length ? vs : undefined } };
+            });
           const patchVariant = (i: number, patch: Partial<LocalizedClip>) =>
-            setVariants(variants.map((v, j) => (j === i ? { ...v, ...patch } : v)));
+            setVariants((vs) => vs.map((v, j) => (j === i ? { ...v, ...patch } : v)));
           return (
             <details className="lang-variants">
               <summary>
@@ -387,7 +399,7 @@ export default function PointForm(props: Props) {
                   <button
                     type="button"
                     className="btn btn-danger small"
-                    onClick={() => setVariants(variants.filter((_, j) => j !== i))}
+                    onClick={() => setVariants((vs) => vs.filter((_, j) => j !== i))}
                   >
                     ✕
                   </button>
@@ -396,7 +408,7 @@ export default function PointForm(props: Props) {
               <button
                 type="button"
                 className="btn btn-ghost small"
-                onClick={() => setVariants([...variants, { lang: '', kind: 'url', url: '' }])}
+                onClick={() => setVariants((vs) => [...vs, { lang: '', kind: 'url', url: '' }])}
               >
                 + Add language
               </button>
@@ -641,7 +653,9 @@ export default function PointForm(props: Props) {
                       as a single point, per stop. The persona defaults to the path's guide and
                       can be overridden here for just this stop. First stop opens by default. */}
                   <PointNarrate
-                    key={`${draft.editingId ?? 'new'}-stop${i}-${stop?.characterId || draft.characterId || 'none'}`}
+                    // Not keyed on the stop's own persona: picking one must not reset the
+                    // text being written. A new path guide does start the stops afresh.
+                    key={`${draft.uid}-stop${i}-${draft.characterId || 'none'}`}
                     characters={props.characters}
                     audio={stop?.audio ?? { kind: 'url', url: '' }}
                     voices={voices}
@@ -656,10 +670,15 @@ export default function PointForm(props: Props) {
                     defaultOpen={i === 0}
                     onGenerated={async (a) => {
                       const dur = await measureAudioDuration(absoluteAudioUrl(a.url));
-                      upsertStop(i, {
-                        audio: { ...a, title: a.title ?? `${draft.name} — stop ${i + 1}` },
+                      upsertStop(i, (s) => ({
+                        audio: {
+                          ...s?.audio,
+                          kind: a.kind,
+                          url: a.url,
+                          title: s?.audio?.title ?? a.title ?? `${draft.name} — stop ${i + 1}`,
+                        },
                         ...(dur ? { dwellSec: Math.ceil(dur) } : {}),
-                      });
+                      }));
                     }}
                   />
                   {/* Secondary — set the pause length or attach an existing clip by hand. */}

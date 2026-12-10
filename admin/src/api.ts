@@ -200,7 +200,11 @@ export const api = {
     const headers = new Headers();
     if (authToken) headers.set('Authorization', `Bearer ${authToken}`);
     const res = await fetch(`${BASE}/api/courses/${id}/export`, { headers });
-    if (!res.ok) throw new ApiError(`Export failed (${res.status}).`, res.status);
+    if (!res.ok) {
+      // Show the server's reason (e.g. the walk is too big for one file).
+      const body = (await res.json().catch(() => null)) as { error?: string } | null;
+      throw new ApiError(body?.error || `Export failed (${res.status}).`, res.status);
+    }
     return res.blob();
   },
   importCourse: (file: File) => {

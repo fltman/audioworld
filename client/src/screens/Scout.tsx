@@ -94,6 +94,21 @@ export function Scout({ onExit }: ScoutProps) {
   const recorderRef = useRef<MediaRecorder | null>(null);
   const chunksRef = useRef<Blob[]>([]);
 
+  /** Stop a recording without keeping it, and release the microphone. */
+  const discardRecording = () => {
+    const rec = recorderRef.current;
+    recorderRef.current = null;
+    if (!rec || rec.state === 'inactive') return;
+    rec.onstop = null;
+    rec.ondataavailable = null;
+    rec.stop();
+    rec.stream.getTracks().forEach((t) => t.stop());
+    setRecording(false);
+  };
+  // Leaving scout mode mid-recording must not leave the mic on.
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  useEffect(() => discardRecording, []);
+
   const loadSets = useCallback(async () => {
     try {
       setSets(await listScouts());
@@ -272,6 +287,7 @@ export function Scout({ onExit }: ScoutProps) {
   };
 
   const logout = () => {
+    discardRecording();
     setScoutToken(null);
     setUser(null);
     setSets(null);

@@ -43,14 +43,21 @@ export async function mergeAnalytics(id: string, report: AnalyticsReport): Promi
       return; // unknown course — nothing to merge
     }
     const agg = rows[0].analytics ?? emptyAnalytics();
+    // Running key counts (not Object.keys per entry: this runs under the row lock).
+    let cellCount = Object.keys(agg.cells).length;
     for (const [cell, secs] of Object.entries(report.cells)) {
-      if (agg.cells[cell] != null || Object.keys(agg.cells).length < MAX_CELLS) {
-        agg.cells[cell] = (agg.cells[cell] ?? 0) + secs;
+      if (Object.hasOwn(agg.cells, cell)) agg.cells[cell] = (agg.cells[cell] ?? 0) + secs;
+      else if (cellCount < MAX_CELLS) {
+        agg.cells[cell] = secs;
+        cellCount++;
       }
     }
+    let reachedCount = Object.keys(agg.reached).length;
     for (const pid of report.reached) {
-      if (agg.reached[pid] != null || Object.keys(agg.reached).length < MAX_REACHED) {
-        agg.reached[pid] = (agg.reached[pid] ?? 0) + 1;
+      if (Object.hasOwn(agg.reached, pid)) agg.reached[pid] = (agg.reached[pid] ?? 0) + 1;
+      else if (reachedCount < MAX_REACHED) {
+        agg.reached[pid] = 1;
+        reachedCount++;
       }
     }
     agg.sessions += 1;
@@ -162,11 +169,24 @@ export async function getWithSnapshot(
   return { course, snapshot: snapshotFor(course) };
 }
 
-export async function listCourses({ publishedOnly = false } = {}): Promise<Course[]> {
-  // Bounded so the public list endpoint can't return an unbounded payload.
+/**
+ * Courses for a list, oldest first. `publishedOnly`: the public catalogue. Otherwise `editorId`
+ * (an author) gets their own walks plus everyone's published ones, and `all` (an admin) every
+ * course. Filtered in SQL before the bound, so the cap can't hide newer walks behind older
+ * ones nobody can see; past the cap the NEWEST are kept.
+ */
+export async function listCourses({
+  publishedOnly = false,
+  editorId = null as string | null,
+  all = false,
+} = {}): Promise<Course[]> {
+  const live = 'c.published IS NOT NULL AND u.disabled_at IS NULL';
+  const where = publishedOnly || (!all && !editorId) ? `WHERE ${live}` : all ? '' : `WHERE c.owner_id = $1 OR (${live})`;
+  const params = !publishedOnly && !all && editorId ? [editorId] : [];
   const { rows } = await pool.query<CourseRow>(
-    `${SELECT_COURSE} ${publishedOnly ? 'WHERE c.published IS NOT NULL AND u.disabled_at IS NULL' : ''}
-     ORDER BY c.created_at ASC LIMIT 1000`
+    `SELECT * FROM (${SELECT_COURSE} ${where} ORDER BY c.created_at DESC LIMIT 1000) x
+     ORDER BY x.created_at ASC`,
+    params
   );
   return rows.map(rowToCourse);
 }

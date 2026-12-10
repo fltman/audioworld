@@ -95,13 +95,19 @@ const imageUpload = multer({
   },
 });
 
+/** The shared sound library is audio; images (scout photos, covers of unpublished walks)
+ *  are the uploader's own and only listed to admins. */
+const LIBRARY_AUDIO = /\.(mp3|wav|m4a|aac|ogg|oga|opus|webm|flac|bin)$/i; // .bin: audio of an unrecognised type
+
 // List previously uploaded audio, newest first, with any author-set descriptions.
 uploadRouter.get(
   '/',
-  asyncHandler(async (_req, res) => {
+  asyncHandler(async (req: AuthedRequest, res) => {
+    const audioOnly = req.user?.role !== 'admin';
     const files = !existsSync(UPLOAD_DIR)
       ? []
       : readdirSync(UPLOAD_DIR)
+          .filter((filename) => !audioOnly || LIBRARY_AUDIO.test(filename))
           .map((filename) => ({ filename, stat: statSync(join(UPLOAD_DIR, filename)) }))
           .filter(({ stat }) => stat.isFile())
           .sort((a, b) => b.stat.mtimeMs - a.stat.mtimeMs);
@@ -180,8 +186,8 @@ uploadRouter.post(
   })
 );
 
-// Delete a clip (file + metadata). Points still referencing it are left with an empty
-// audio url, which the pre-publish flight check flags — use /replace to reassign first.
+// Delete a clip (file + metadata) that nothing uses any more. A clip still in a walk, zone,
+// cover or guide (anyone's) is refused — use /replace to reassign it first.
 uploadRouter.delete(
   '/:filename',
   asyncHandler(async (req: AuthedRequest, res) => {
@@ -197,6 +203,14 @@ uploadRouter.delete(
       res.status(409).json({
         success: false,
         error: 'A published walk still plays this clip. Replace it there and publish again first.',
+      });
+      return;
+    }
+    // A draft (possibly another author's) still using it would go silent on its next publish.
+    if (await isClipReferenced(`/uploads/${filename}`)) {
+      res.status(409).json({
+        success: false,
+        error: 'A walk, zone or guide still uses this clip. Replace it with another clip first.',
       });
       return;
     }

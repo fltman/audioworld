@@ -105,6 +105,11 @@ export default function App() {
       if (!helpRoute) window.location.hash = '#help';
       return;
     }
+    // The playtest's controls live on the Courses tab; don't leave it playing unstoppably.
+    if (t !== 'courses') {
+      preview?.dispose();
+      setPreview(null);
+    }
     setWorkTab(t);
     if (helpRoute) {
       // Leave the help as a step in the history, so back returns to it.
@@ -171,7 +176,9 @@ export default function App() {
   // Monotonic token so a slow listPoints response for a previously-selected course
   // can't clobber the points of the course the user has since switched to.
   const loadReqRef = useRef(0);
-  const loadPoints = async (id: string) => {
+  /** `fit`: zoom the map to the points (on opening a walk; not when the assistant edits it,
+   *  which would undo the author's own pan/zoom after every step). */
+  const loadPoints = async (id: string, fit = true) => {
     const token = ++loadReqRef.current;
     try {
       const pts = await api.listPoints(id);
@@ -182,9 +189,22 @@ export default function App() {
       setError(msg(e));
       setPoints([]);
     } finally {
-      if (token === loadReqRef.current) setFitToken((t) => t + 1);
+      if (fit && token === loadReqRef.current) setFitToken((t) => t + 1);
     }
   };
+
+  // Points made by slow work (convert, clone, scout batch) join the list only if the author is
+  // still on the walk they belong to — not whichever walk is open when the work finishes.
+  const courseIdRef = useRef(courseId);
+  courseIdRef.current = courseId;
+  const addCreatedPoints = (pts: AudioPoint[]) => {
+    const mine = pts.filter((p) => p.courseId === courseIdRef.current);
+    if (mine.length) setPoints((prev) => [...prev, ...mine]);
+  };
+  /** The walks this user edits (admins: all; others: their own — the list also holds
+   *  other authors' published walks). */
+  const editableOf = (cs: Course[]) =>
+    user?.role === 'admin' ? cs : cs.filter((c) => c.ownerId === user?.id);
 
   // The server dropped our session (password changed in another tab, account suspended).
   useEffect(() => {
@@ -337,7 +357,7 @@ export default function App() {
     } catch (e) {
       setError(msg(e));
     } finally {
-      if (created.length) setPoints((prev) => [...prev, ...created]);
+      addCreatedPoints(created);
       // Drop the places we actually added (even on a partial failure) so a retry only
       // re-runs the remainder.
       setDiscoverPlaces((prev) => prev.filter((p) => !converted.has(p)));
@@ -424,9 +444,9 @@ export default function App() {
     }
   };
 
-  const updateCourse = async (id: string, patch: Partial<Course>) => {
+  const updateCourse = async (id: string, patch: Partial<Course>): Promise<Course | null> => {
     const current = courses.find((c) => c.id === id);
-    if (!current) return;
+    if (!current) return null;
     try {
       const updated = await api.updateCourse(id, {
         name: patch.name ?? current.name,
@@ -444,8 +464,10 @@ export default function App() {
         ...(patch.zones !== undefined ? { zones: patch.zones } : {}),
       });
       setCourses((prev) => prev.map((c) => (c.id === id ? updated : c)));
+      return updated;
     } catch (e) {
       setError(msg(e));
+      return null;
     }
   };
 
@@ -474,7 +496,7 @@ export default function App() {
   // The AI assistant changed something: reload it so the map and panels show it.
   const assistantChanged = (what: AssistantChange[]) => {
     if (!courseId) return;
-    if (what.includes('points')) void loadPoints(courseId);
+    if (what.includes('points')) void loadPoints(courseId, false);
     if (what.includes('guides')) void api.listCharacters().then(setCharacters).catch(() => {});
     if (what.includes('course')) void api.listCourses().then(setCourses).catch(() => {});
   };
@@ -495,7 +517,11 @@ export default function App() {
   const saveZones = async () => {
     if (!courseId) return;
     setSavingZones(true);
-    await updateCourse(courseId, { zones });
+    const sent = zones;
+    const updated = await updateCourse(courseId, { zones: sent });
+    // Adopt the stored copy (Postgres reorders keys and fills blank names), unless the author
+    // edited zones while it saved — otherwise "unsaved" would never clear.
+    if (updated) setZones((z) => (z === sent ? updated.zones ?? [] : z));
     setSavingZones(false);
   };
 
@@ -547,7 +573,7 @@ export default function App() {
       setCourses(cs);
       if (courseId && !cs.some((c) => c.id === courseId)) {
         setDraft(null);
-        const next = cs[0]?.id ?? null;
+        const next = editableOf(cs)[0]?.id ?? null;
         setCourseId(next);
         setPoints([]);
         if (next) {
@@ -562,13 +588,28 @@ export default function App() {
     }
   };
 
+  // A clip was replaced/deleted in the Sound library: the server rewrote points, zones and
+  // guides, so reload ours (zones only when there are no unsaved zone edits to lose).
+  const reloadAfterClipChange = async () => {
+    const id = courseIdRef.current;
+    try {
+      const [cs, chars] = await Promise.all([api.listCourses(), api.listCharacters()]);
+      setCourses(cs);
+      setCharacters(chars);
+      if (id && !zonesDirty) setZones(cs.find((c) => c.id === id)?.zones ?? []);
+      if (id) void loadPoints(id, false);
+    } catch {
+      /* best-effort; a reload of the page fetches everything */
+    }
+  };
+
   const deleteCourse = async (id: string) => {
     try {
       await api.deleteCourse(id);
       const remaining = courses.filter((c) => c.id !== id);
       setCourses(remaining);
       setDraft(null);
-      const next = remaining[0]?.id ?? null;
+      const next = editableOf(remaining)[0]?.id ?? null;
       setCourseId(next);
       if (next) {
         localStorage.setItem(LS_KEY, next);
@@ -584,10 +625,21 @@ export default function App() {
     }
   };
 
+  // Editing a point takes over the inspector, so end any route/zone tracing and multi-select
+  // too — otherwise map clicks would keep feeding a drawing that is no longer shown.
+  const leaveTools = () => {
+    setTool(null);
+    setRouteDraft(null);
+    setZoneDraft(null);
+    setMultiSelect(false);
+    setSelectedIds([]);
+    setShowAnalytics(false);
+  };
+
   const pickType = (t: PointType) => {
     if (!courseId) return;
     setFormError(null);
-    setTool(null); // editing a point takes over the inspector
+    leaveTools();
     setDraft(freshDraft(t, courseId));
   };
 
@@ -731,7 +783,7 @@ export default function App() {
     const p = points.find((x) => x.id === id);
     if (!p) return;
     setFormError(null);
-    setTool(null); // editing a point takes over the inspector
+    leaveTools();
     setDraft(pointToDraft(p));
   };
 
@@ -773,18 +825,19 @@ export default function App() {
   const selectedPoints = (): AudioPoint[] =>
     selectedIds.map((id) => points.find((p) => p.id === id)).filter((p): p is AudioPoint => !!p);
 
+  // Bulk actions keep what succeeded even if one fails part-way, so the map matches the server.
   const cloneSelected = async () => {
     setBulkBusy(true);
+    const created: AudioPoint[] = [];
     try {
-      const created: AudioPoint[] = [];
       for (const p of selectedPoints()) {
         const input = clonedInput(p);
         if (input) created.push(await api.createPoint(p.courseId, input));
       }
-      setPoints((prev) => [...prev, ...created]);
     } catch (e) {
       setError(msg(e));
     } finally {
+      addCreatedPoints(created);
       setBulkBusy(false);
     }
   };
@@ -793,10 +846,12 @@ export default function App() {
     setBulkBusy(true);
     try {
       const ids = [...selectedIds];
-      await Promise.all(ids.map((id) => api.deletePoint(id)));
-      const gone = new Set(ids);
+      const results = await Promise.allSettled(ids.map((id) => api.deletePoint(id)));
+      const gone = new Set(ids.filter((_, i) => results[i]!.status === 'fulfilled'));
       setPoints((prev) => prev.filter((p) => !gone.has(p.id)));
-      setSelectedIds([]);
+      setSelectedIds((prev) => prev.filter((id) => !gone.has(id)));
+      const failed = results.find((r): r is PromiseRejectedResult => r.status === 'rejected');
+      if (failed) throw failed.reason;
     } catch (e) {
       setError(msg(e));
     } finally {
@@ -807,19 +862,19 @@ export default function App() {
   // Push one property onto every selected point (via the proven draft round-trip).
   const bulkPatch = async (patch: (input: AudioPointInput) => void) => {
     setBulkBusy(true);
+    const updated: AudioPoint[] = [];
     try {
-      const updated: AudioPoint[] = [];
       for (const p of selectedPoints()) {
         const r = draftToInput(pointToDraft(p));
         if ('error' in r) continue;
         patch(r.input);
         updated.push(await api.updatePoint(p.id, r.input, p.updatedAt));
       }
-      const byId = new Map(updated.map((u) => [u.id, u]));
-      setPoints((prev) => prev.map((p) => byId.get(p.id) ?? p));
     } catch (e) {
       setError(msg(e));
     } finally {
+      const byId = new Map(updated.map((u) => [u.id, u]));
+      if (byId.size) setPoints((prev) => prev.map((p) => byId.get(p.id) ?? p));
       setBulkBusy(false);
     }
   };
@@ -827,12 +882,13 @@ export default function App() {
   const bulkSync = (mode: SyncMode) => bulkPatch((input) => (input.sync = mode));
 
   const uploadAudio = async (file: File) => {
+    const uid = draft?.uid;
     setUploading(true);
     setFormError(null);
     try {
       const res = await api.uploadAudio(file);
       setDraft((d) =>
-        d ? { ...d, audio: { kind: 'upload', url: res.url, title: file.name } } : d
+        d && d.uid === uid ? { ...d, audio: { ...d.audio, kind: 'upload', url: res.url, title: file.name } } : d
       );
     } catch (e) {
       setFormError(msg(e));
@@ -879,7 +935,8 @@ export default function App() {
       const removed = absorbed.filter((id) => !failed.has(id));
       setPoints((prev) => {
         const kept = prev.filter((p) => !removed.includes(p.id));
-        return editingId ? kept.map((p) => (p.id === saved.id ? saved : p)) : [...kept, saved];
+        if (editingId) return kept.map((p) => (p.id === saved.id ? saved : p));
+        return saved.courseId === courseIdRef.current ? [...kept, saved] : kept;
       });
       if (failed.size > 0) {
         setError(
@@ -1082,14 +1139,16 @@ export default function App() {
           </div>
         ) : workTab === 'sounds' ? (
           <div className={`workspace-panel${helpOpen ? ' is-hidden' : ''}`}>
-            <SoundLibrary />
+            <SoundLibrary onUsesChanged={() => void reloadAfterClipChange()} />
           </div>
         ) : workTab === 'guides' ? (
           <div className={`workspace-panel${helpOpen ? ' is-hidden' : ''}`}>
             <CharacterManager characters={characters} onChange={setCharacters} />
           </div>
-        ) : (
-          <div className={`course-layout${helpOpen ? ' is-hidden' : ''}`}>
+        ) : null}
+        {/* The course workspace stays mounted (hidden) under the other tabs and the help, so an
+            open editor isn't lost and a running assistant reply keeps going. */}
+          <div className={`course-layout${helpOpen || workTab !== 'courses' ? ' is-hidden' : ''}`}>
             <aside className="sidebar">
               {!courseId ? (
                 <p className="section muted">Pick a course above, or create one with “+ New”.</p>
@@ -1229,8 +1288,11 @@ export default function App() {
               onTogglePlace={togglePlace}
             />
 
-            {hasInspector && (
-              <aside className={`inspector${showAssistant ? ' inspector--wide' : ''}`}>
+            {courseId && (
+              <aside
+                className={`inspector${showAssistant ? ' inspector--wide' : ''}`}
+                hidden={!hasInspector}
+              >
                 {preview ? (
                   <PreviewPanel
                     engine={preview}
@@ -1247,7 +1309,14 @@ export default function App() {
                 ) : draft ? (
                   <PointForm
                     draft={draft}
-                    onChange={(patch) => setDraft((d) => (d ? { ...d, ...patch } : d))}
+                    onChange={(patch) => {
+                      // A render/upload that finishes after the author opened another point
+                      // belongs to the old draft: drop it.
+                      const uid = draft.uid;
+                      setDraft((d) =>
+                        d && d.uid === uid ? { ...d, ...(typeof patch === 'function' ? patch(d) : patch) } : d
+                      );
+                    }}
                     onSave={save}
                     onCancel={cancelDraft}
                     onDelete={() => draft.editingId && void deletePoint(draft.editingId)}
@@ -1329,7 +1398,7 @@ export default function App() {
                         key={scoutId}
                         waypoints={scoutWaypoints}
                         courseId={courseId}
-                        onPointsCreated={(pts) => setPoints((prev) => [...prev, ...pts])}
+                        onPointsCreated={addCreatedPoints}
                       />
                     )}
                   </section>
@@ -1348,8 +1417,11 @@ export default function App() {
                   />
                 ) : tool === 'settings' && currentCourse ? (
                   <CourseSettings
+                    key={`settings-${currentCourse.id}`}
                     course={currentCourse}
-                    onUpdate={updateCourse}
+                    onUpdate={async (id, patch) => {
+                      await updateCourse(id, patch);
+                    }}
                     onSaveSlug={saveSlug}
                     onExport={exportCourse}
                     onImport={importCourse}
@@ -1377,14 +1449,15 @@ export default function App() {
                     hidden={!showAssistant}
                     onChanged={assistantChanged}
                     coverUrl={currentCourse?.imageUrl}
-                    onUseCover={(url) => updateCourse(courseId, { imageUrl: url })}
+                    onUseCover={async (url) => {
+                      await updateCourse(courseId, { imageUrl: url });
+                    }}
                     onAnnotate={setAnnotations}
                   />
                 )}
               </aside>
             )}
           </div>
-        )}
         {helpOpen && helpRoute && (
           <Suspense fallback={<p className="section muted">Loading…</p>}>
             <HelpView section={helpRoute.section} anchor={helpRoute.anchor} />

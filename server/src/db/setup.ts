@@ -135,7 +135,7 @@ async function main(): Promise<void> {
     }
   }
 
-  const courses = await listCourses();
+  const courses = await listCourses({ all: true });
   if (courses.length === 0) {
     const course = await createCourse({
       name: 'Stockholm Demo',

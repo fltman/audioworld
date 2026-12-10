@@ -377,7 +377,12 @@ export async function runAssistant(opts: {
       convo.push(msg);
       appended.push(msg);
     }
-    if (changed.size > 0) opts.emit({ type: 'changed', what: [...changed] });
+    // Report only what THIS step changed, so the editor doesn't reload (and re-fit the map)
+    // after every later step too.
+    if (changed.size > 0) {
+      opts.emit({ type: 'changed', what: [...changed] });
+      changed.clear();
+    }
     if (step === MAX_STEPS - 1) {
       appended.push({ role: 'assistant', content: '(Stopped after many steps — ask me to continue.)' });
     }

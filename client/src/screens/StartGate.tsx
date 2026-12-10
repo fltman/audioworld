@@ -112,7 +112,7 @@ export function StartGate({ courseId, course: initialCourse, preferSim, onReady,
     setDownloading({ done: 0, total: 0 });
     setError(null);
     try {
-      const meta = await downloadPack(courseId, points, course.zones ?? [], course.publishedAt, setDownloading);
+      const meta = await downloadPack(courseId, points, course.zones ?? [], course.publishedAt, course.route, setDownloading);
       setPack(meta);
     } catch {
       setError('Could not download this walk for offline use');
@@ -179,7 +179,7 @@ export function StartGate({ courseId, course: initialCourse, preferSim, onReady,
       </header>
 
       <main className="gate-main">
-        {!course && loadFailed && (
+        {!points && loadFailed && (
           <div className="gate-card">
             <p className="gate-text">Check your connection and try again.</p>
             <button type="button" className="btn-test" onClick={() => void load()}>

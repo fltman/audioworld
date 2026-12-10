@@ -3122,3 +3122,7 @@ input[type='range'] {
   gap: 8px;
   flex-wrap: wrap;
 }
+/* Kept mounted (so the assistant keeps streaming) but out of the way when nothing is open. */
+.inspector[hidden] {
+  display: none;
+}

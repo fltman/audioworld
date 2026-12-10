@@ -15,7 +15,7 @@ import type {
   PublishedSnapshot,
   ReverbCharacter,
 } from '@audioworld/shared';
-import { coursePath, flightCheck, isValidSlug, isValidUsername, isWellFormedSlug, MAX_SLUG_LENGTH } from '@audioworld/shared';
+import { courseBounds, coursePath, flightCheck, isValidSlug, isValidUsername, isWellFormedSlug, MAX_SLUG_LENGTH } from '@audioworld/shared';
 import * as Courses from '../models/course';
 import * as Points from '../models/point';
 import * as Uploads from '../models/upload';
@@ -27,7 +27,18 @@ import { ADMIN_URL, APP_URL } from '../env';
 import { checkAudioUrl, ValidationError } from '../lib/mapping';
 import { asyncHandler } from '../lib/http';
 import { assertRoom } from '../lib/storage';
-import { buildBundle, extForAsset, rewritePointUrls, rewriteZoneUrls } from '../lib/bundle';
+import {
+  BUNDLE_MAX_ASSET_BYTES,
+  BUNDLE_MAX_ASSETS,
+  BUNDLE_MAX_AUDIO_BYTES,
+  BUNDLE_MAX_POINTS,
+  buildBundle,
+  collectAssetUrls,
+  extForAsset,
+  missingUploads,
+  rewritePointUrls,
+  rewriteZoneUrls,
+} from '../lib/bundle';
 import { UPLOAD_DIR } from '../env';
 import { canManageCourse, requireRole, type AuthUser, type AuthedRequest } from '../lib/auth';
 
@@ -151,28 +162,41 @@ function isCellKey(k: string): boolean {
   return Number.isFinite(lat) && Number.isFinite(lng) && Math.abs(lat) <= 90 && Math.abs(lng) <= 180;
 }
 
-const DANGEROUS_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
+/** How far (degrees, ≈2 km) outside the walk's points a heatmap cell may lie. */
+const ANALYTICS_MARGIN_DEG = 0.02;
 
-/** Sanitize + cap an anonymous analytics report from an untrusted client. */
-function parseAnalyticsReport(body: unknown): AnalyticsReport {
+/** Sanitize + cap an anonymous analytics report from an untrusted client, keeping only what
+ *  belongs to this walk: its own point ids, and cells near its points. Otherwise one forged
+ *  report could fill the capped aggregate with junk so real data is never counted. */
+function parseAnalyticsReport(body: unknown, snapshot: PublishedSnapshot): AnalyticsReport {
   const b = (body ?? {}) as Record<string, unknown>;
   const cells: Record<string, number> = {};
-  if (b.cells && typeof b.cells === 'object' && !Array.isArray(b.cells)) {
+  const box = courseBounds(snapshot.points);
+  if (box && b.cells && typeof b.cells === 'object' && !Array.isArray(b.cells)) {
     let n = 0;
     for (const [k, v] of Object.entries(b.cells as Record<string, unknown>)) {
       if (n++ >= 4000) break;
       const secs = typeof v === 'number' && Number.isFinite(v) ? Math.max(0, Math.min(3600, v)) : 0;
-      if (secs > 0 && typeof k === 'string' && isCellKey(k)) cells[k] = secs;
+      if (!(secs > 0) || typeof k !== 'string' || !isCellKey(k)) continue;
+      const [lat, lng] = k.split(',').map(Number) as [number, number];
+      if (
+        lat < box.minLat - ANALYTICS_MARGIN_DEG ||
+        lat > box.maxLat + ANALYTICS_MARGIN_DEG ||
+        lng < box.minLng - ANALYTICS_MARGIN_DEG ||
+        lng > box.maxLng + ANALYTICS_MARGIN_DEG
+      ) {
+        continue;
+      }
+      cells[k] = secs;
     }
   }
-  // A set: one session reaches a point once, however often the client lists it.
+  // A set: one session reaches a point once, however often the client lists it. Only this
+  // walk's points count (which also rules out prototype keys like "__proto__").
+  const ids = new Set(snapshot.points.map((p) => p.id));
   const reached = new Set<string>();
   if (Array.isArray(b.reached)) {
     for (const p of b.reached.slice(0, 1000)) {
-      // Reject prototype-polluting keys — these become object keys in the aggregate.
-      if (typeof p === 'string' && p.length > 0 && p.length <= 64 && !DANGEROUS_KEYS.has(p)) {
-        reached.add(p);
-      }
+      if (typeof p === 'string' && ids.has(p)) reached.add(p);
     }
   }
   return { cells, reached: [...reached] };
@@ -195,15 +219,16 @@ function analyticsRateOk(ip: string): boolean {
 }
 
 // A course bundle is uploaded as a file (multipart), so the base64-inlined audio
-// isn't bound by express.json's small body limit. 60 MB of bundle ≈ 45 MB of audio.
+// isn't bound by express.json's small body limit. Room for the most an export holds
+// (BUNDLE_MAX_AUDIO_BYTES of audio grows by 4/3 as base64, plus the JSON).
 const bundleUpload = multer({
   storage: multer.memoryStorage(),
-  limits: { fileSize: 60 * 1024 * 1024 },
+  limits: { fileSize: Math.ceil((BUNDLE_MAX_AUDIO_BYTES * 4) / 3) + 8 * 1024 * 1024 },
 });
 
-const MAX_BUNDLE_POINTS = 500;
-const MAX_BUNDLE_ASSETS = 500;
-const MAX_ASSET_B64 = 34 * 1024 * 1024; // ~25 MB decoded
+const MAX_BUNDLE_POINTS = BUNDLE_MAX_POINTS;
+const MAX_BUNDLE_ASSETS = BUNDLE_MAX_ASSETS;
+const MAX_ASSET_B64 = Math.ceil((BUNDLE_MAX_ASSET_BYTES * 4) / 3) + 4; // base64 of the largest file an export takes
 
 /** Parse + validate an uploaded .audioworld bundle from an untrusted file. */
 function parseBundle(buf: Buffer): CourseBundle {
@@ -340,7 +365,12 @@ coursesRouter.get(
   asyncHandler(async (req: AuthedRequest, res) => {
     // ?published=1 is the listener's catalogue: only courses that have been published.
     // Without it, the caller also sees the drafts they manage (the admin's course list).
-    const all = await Courses.listCourses({ publishedOnly: req.query.published === '1' });
+    const user = req.user;
+    const all = await Courses.listCourses({
+      publishedOnly: req.query.published === '1',
+      all: user?.role === 'admin',
+      editorId: user?.role === 'superuser' ? user.id : null,
+    });
     const data = all.map((c) => visibleTo(req.user, c)).filter((c): c is Course => c !== null);
     res.json({ success: true, data });
   })
@@ -504,6 +534,18 @@ coursesRouter.post(
       return;
     }
     const points = await Points.listByCourse(course.id);
+    const missing = missingUploads([
+      ...collectAssetUrls(points, course.zones ?? []),
+      ...(course.imageUrl ? [course.imageUrl] : []),
+    ]);
+    if (missing.length) {
+      const names = missing.map((u) => u.slice('/uploads/'.length));
+      res.status(422).json({
+        success: false,
+        error: `${missing.length === 1 ? 'A sound file this walk uses no longer exists' : `${missing.length} files this walk uses no longer exist`} (${names.slice(0, 3).join(', ')}${names.length > 3 ? ', …' : ''}). Pick new ones, then publish again.`,
+      });
+      return;
+    }
     const issues = flightCheck(points, course.zones);
     if (issues.some((i) => i.severity === 'error')) {
       res.status(422).json({
@@ -558,7 +600,7 @@ coursesRouter.post(
     // whose snapshot is withheld) take no reports.
     const found = await Courses.getWithSnapshot(req.params.id);
     if (!found?.snapshot) return void notFound(res);
-    await Courses.mergeAnalytics(req.params.id, parseAnalyticsReport(req.body));
+    await Courses.mergeAnalytics(req.params.id, parseAnalyticsReport(req.body, found.snapshot));
     res.json({ success: true, data: { ok: true } });
   })
 );

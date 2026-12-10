@@ -140,6 +140,7 @@ export function rowToPoint(row: PointRow): AudioPoint {
 function parseVariants(value: unknown): LocalizedClip[] | null {
   if (value == null) return null;
   if (!Array.isArray(value)) throw new ValidationError('audio.variants must be an array');
+  if (value.length > 20) throw new ValidationError('at most 20 audio variants');
   const out: LocalizedClip[] = [];
   for (const v of value) {
     const o = asObject(v, 'audio.variants[]');

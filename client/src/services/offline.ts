@@ -1,6 +1,6 @@
-import type { AcousticZone, AudioPoint, AudioSource } from '@audioworld/shared';
+import type { AcousticZone, AudioPoint, AudioSource, Coordinates } from '@audioworld/shared';
 import { clipUrls, courseBounds } from '@audioworld/shared';
-import { absoluteAudioUrl } from '../api';
+import { API_URL, absoluteAudioUrl } from '../api';
 
 /**
  * Offline course packs. The page precaches a walk's audio clips + the OpenStreetMap
@@ -164,6 +164,7 @@ export async function downloadPack(
   points: AudioPoint[],
   zones: AcousticZone[],
   publishedAt: string | null | undefined,
+  route: Coordinates[] | undefined,
   onProgress?: (p: PackProgress) => void
 ): Promise<PackMeta> {
   if (!offlineSupported()) throw new Error('Offline is not available in this browser');
@@ -171,7 +172,16 @@ export async function downloadPack(
   // (upload names are unique, so they would only pile up).
   await caches.delete(cacheName(courseId)).catch(() => false);
 
+  // The map covers the planned route too, where it runs past the points.
   const b = courseBounds(points);
+  if (b) {
+    for (const c of route ?? []) {
+      b.minLat = Math.min(b.minLat, c.lat);
+      b.maxLat = Math.max(b.maxLat, c.lat);
+      b.minLng = Math.min(b.minLng, c.lng);
+      b.maxLng = Math.max(b.maxLng, c.lng);
+    }
+  }
   const audio = audioUrlsOf(points, zones);
   const { tiles, capped } = b ? collectTiles(b) : { tiles: [], capped: false };
   const cache = await caches.open(cacheName(courseId));
@@ -182,6 +192,16 @@ export async function downloadPack(
     done += 1;
     onProgress?.({ done, total });
   };
+
+  // The walk itself, so the start page opens in a dead zone too (the service worker serves
+  // it when the network fails). Best-effort: the clips matter more.
+  try {
+    const walkUrl = `${API_URL}/api/courses/${courseId}/published`;
+    const r = await fetch(walkUrl);
+    if (r.ok) await cache.put(walkUrl, r);
+  } catch {
+    /* the start page then needs a connection */
+  }
 
   let missing = 0;
   for (const u of audio) {

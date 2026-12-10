@@ -45,6 +45,6 @@ Varje klipp visas som ett kort:
 **🗑** öppnar en bekräftelse på kortet:
 
 - Är klippet oanvänt står det "Delete this clip permanently?". Klicka på **Delete**.
-- Används klippet står det hur många gånger, och att de punkterna blir tysta om du tar bort det. Kryssa då gärna i **Replace it in those points with another clip**, välj ett ersättningsklipp i rullistan och klicka på **Replace & delete** – då byts klippet ut överallt innan det tas bort.
+- Används klippet står det hur många gånger. Ett klipp som används kan inte bara tas bort – välj ett ersättningsklipp i rullistan och klicka på **Replace & delete**, så byts klippet ut i dina punkter, zoner och guider innan det tas bort. Spelar en annan författares runda, en guide eller en publicerad version fortfarande klippet behålls det, och kortet säger till.
 
-**Cancel** avbryter. Borttagna klipp går inte att få tillbaka, och publicerade rundor som använder dem blir tysta där.
+**Cancel** avbryter. Borttagna klipp går inte att få tillbaka.

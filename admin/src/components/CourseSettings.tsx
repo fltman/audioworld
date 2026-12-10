@@ -35,8 +35,20 @@ function CourseDetails({ course, onUpdate }: Pick<Props, 'course' | 'onUpdate'>)
   const [uploading, setUploading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const imageInput = useRef<HTMLInputElement | null>(null);
+  // When the saved course changes (a save here, a toggle, publish, the assistant), take in the
+  // new values only for fields the author hasn't edited — never wipe typed, unsaved text.
+  const lastStored = useRef(detailsOf(course));
   useEffect(() => {
-    setForm(detailsOf(course));
+    const prev = lastStored.current;
+    const next = detailsOf(course);
+    lastStored.current = next;
+    setForm((f) => {
+      const out = { ...f };
+      for (const k of Object.keys(next) as (keyof Details)[]) {
+        if (f[k] === prev[k]) out[k] = next[k];
+      }
+      return out;
+    });
     setError(null);
   }, [course]);
 

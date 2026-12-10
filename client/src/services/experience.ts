@@ -194,6 +194,8 @@ export interface RunSnapshot {
   state: Record<string, SourceState>;
   /** The last heard point whose "next sounds" the radar is pointing to. */
   guideFrom?: string | null;
+  /** Sources that played out ("Play once" clips, jump-scares), so a resume doesn't replay them. */
+  finished?: string[];
   /** Epoch ms of the save, for freshness (a very old run isn't offered for resume). */
   savedAt: number;
 }
@@ -280,6 +282,8 @@ export class ExperienceEngine {
   /** localStorage key for run persistence (null = disabled), + throttle + resume clock. */
   private readonly persistKey: string | null;
   private resumeClockSec = 0;
+  /** Finished sources from a resumed run, handed to the audio engine when it starts. */
+  private resumeFinished: string[] = [];
   private lastPersistPerf = 0;
 
   private geoWatch: GeoWatch | null = null;
@@ -325,6 +329,7 @@ export class ExperienceEngine {
       for (const id of r.sentReached) this.sentReached.add(id);
       for (const [id, st] of Object.entries(r.state)) this.stateMemory.set(id, { ...st });
       this.guideFrom = r.guideFrom ?? null;
+      this.resumeFinished = Array.isArray(r.finished) ? r.finished : [];
     }
   }
 
@@ -348,6 +353,7 @@ export class ExperienceEngine {
     void this.ctx.resume().catch(() => {});
     this.watchAudioContext(this.ctx);
     this.audio = new AudioEngine(this.ctx);
+    this.audio.markFinished(this.resumeFinished);
     // Anchor the device clock so a resumed run continues from its saved elapsed time
     // (individual-timed points read this clock; global points use the shared wall clock).
     this.startedAtPerf = performance.now() - this.resumeClockSec * 1000;
@@ -377,12 +383,23 @@ export class ExperienceEngine {
           // A cell-tower/Wi-Fi-grade fix (hundreds of metres) is never used — not as the
           // first fix, and not after a reject streak. Held for even a few seconds it could
           // commit a crossroads, raise flags, arm a jumpscare or start a follower.
-          if (fix.accuracy != null && fix.accuracy > MAX_FIX_ACCURACY_M) return;
+          if (fix.accuracy != null && fix.accuracy > MAX_FIX_ACCURACY_M) {
+            // Say why nothing happens — typically iOS "Precise Location" switched off for the
+            // browser, which reports every fix kilometres wide.
+            if (!this.userLive) {
+              this.status.geoError = `Your location is too imprecise (±${Math.round(fix.accuracy)} m). Turn on Precise Location for this browser in your phone's settings.`;
+            }
+            return;
+          }
           if (this.userLive && this.prevFix) {
             // Cap dt so a run of held rejects can't keep loosening the speed bound.
             const dt = Math.min(MAX_FIX_GAP_SEC, Math.max(0.25, (now - this.prevFix.t) / 1000));
-            const implied = calculateDistance(this.prevFix.coords, fix.coords) / dt;
-            if (implied > MAX_FIX_SPEED_MPS && this.rejectStreak < GPS_REJECT_TOLERANCE) {
+            const dist = calculateDistance(this.prevFix.coords, fix.coords);
+            const implied = dist / dt;
+            // A move inside the two fixes' error circles isn't a jump: it's usually a sharper
+            // fix correcting a rough first one, and must not be held off as a glitch.
+            const slack = (this.accuracy ?? 0) + (fix.accuracy ?? 0);
+            if (dist > slack && implied > MAX_FIX_SPEED_MPS && this.rejectStreak < GPS_REJECT_TOLERANCE) {
               this.rejectStreak += 1;
               return; // keep the last good position; don't move on a glitch
             }
@@ -449,7 +466,9 @@ export class ExperienceEngine {
       if (!document.hidden) wake();
     };
     const onVisible = (): void => {
-      if (!document.hidden) wake();
+      if (document.hidden) return;
+      wake();
+      this.requestWakeLock(); // the browser drops it whenever the page is hidden
     };
     this.wakeListeners = [
       [ctx, 'statechange', onState],
@@ -459,6 +478,31 @@ export class ExperienceEngine {
       [document, 'touchend', wake],
     ];
     for (const [target, type, fn] of this.wakeListeners) target.addEventListener(type, fn);
+    this.requestWakeLock();
+  }
+
+  private wakeLock: WakeLockSentinel | null = null;
+  /**
+   * Keep the screen on during a live walk. Once the phone locks, mobile browsers stop
+   * delivering location to the page, so nothing further would trigger until it's unlocked.
+   */
+  private requestWakeLock(): void {
+    if (this.sim || this.wakeLock || document.hidden || !navigator.wakeLock) return;
+    navigator.wakeLock
+      .request('screen')
+      .then((lock) => {
+        if (!this.ctx) {
+          void lock.release().catch(() => {}); // the walk ended meanwhile
+          return;
+        }
+        this.wakeLock = lock;
+        lock.addEventListener('release', () => {
+          if (this.wakeLock === lock) this.wakeLock = null;
+        });
+      })
+      .catch(() => {
+        /* refused (low battery, unsupported) — the walk runs, the phone may lock */
+      });
   }
 
   /** Current server-synced wall-clock time in ms (for global/shared points). */
@@ -865,6 +909,7 @@ export class ExperienceEngine {
       sentReached: [...this.sentReached],
       state: Object.fromEntries(this.stateMemory),
       guideFrom: this.guideFrom,
+      finished: this.audio?.finishedSourceIds() ?? this.resumeFinished,
       savedAt: Date.now(),
     };
   }
@@ -916,6 +961,8 @@ export class ExperienceEngine {
   dispose(): void {
     for (const [target, type, fn] of this.wakeListeners) target.removeEventListener(type, fn);
     this.wakeListeners = [];
+    void this.wakeLock?.release().catch(() => {});
+    this.wakeLock = null;
     this.geoWatch?.stop();
     this.headingWatch?.stop();
     for (const [type, fn] of this.simListeners) window.removeEventListener(type, fn, true);

@@ -28,10 +28,13 @@ function SoundCard({
   upload,
   others,
   onChanged,
+  onUsesChanged,
 }: {
   upload: UploadListItem;
   others: UploadListItem[];
   onChanged: () => void;
+  /** A replace/delete rewrote walks and guides on the server. */
+  onUsesChanged?: () => void;
 }) {
   const [copied, setCopied] = useState(false);
   const [desc, setDesc] = useState(upload.description ?? '');
@@ -41,11 +44,12 @@ function SoundCard({
   const [flash, setFlash] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [confirming, setConfirming] = useState(false);
-  const [replaceMode, setReplaceMode] = useState(false);
   const [replaceWith, setReplaceWith] = useState('');
   const [busy, setBusy] = useState(false);
   const badge = KIND_BADGE[effectiveKind(upload)];
   const usedBy = upload.usedBy ?? 0;
+  // A clip in use can't just be deleted (the server refuses): it's replaced, then deleted.
+  const replaceMode = usedBy > 0;
 
   // Let Gemini listen to the clip and name it, then persist that as the description.
   const enhance = async () => {
@@ -112,12 +116,14 @@ function SoundCard({
             `Replaced in ${r.changed} point(s). The clip was kept: another walk, a guide or a published version still uses it.`
           );
           setBusy(false);
+          onUsesChanged?.();
           onChanged();
           return;
         }
       } else {
         await api.deleteClip(upload.filename);
       }
+      onUsesChanged?.();
       onChanged();
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Delete failed');
@@ -181,19 +187,13 @@ function SoundCard({
         <div className="sound-card__confirm">
           <p className="muted">
             {usedBy > 0
-              ? `Used ${usedBy}× (points + zone backgrounds). Deleting leaves ${usedBy === 1 ? 'it' : 'them'} silent.`
+              ? others.length > 0
+                ? `Used ${usedBy}× (points + zone backgrounds). Pick a clip to put there instead, then it's deleted.`
+                : `Used ${usedBy}× (points + zone backgrounds). Remove it from those first — it can't be deleted while in use.`
               : 'Delete this clip permanently?'}
           </p>
           {usedBy > 0 && others.length > 0 && (
             <>
-              <label className="check">
-                <input
-                  type="checkbox"
-                  checked={replaceMode}
-                  onChange={(e) => setReplaceMode(e.currentTarget.checked)}
-                />
-                Replace it in those points with another clip
-              </label>
               {replaceMode && (
                 <select
                   className="select"
@@ -215,9 +215,9 @@ function SoundCard({
               type="button"
               className="btn btn-danger small"
               onClick={() => void doDelete()}
-              disabled={busy || (replaceMode && !replaceWith)}
+              disabled={busy || (usedBy > 0 && !replaceWith)}
             >
-              {busy ? 'Working…' : replaceMode ? 'Replace & delete' : 'Delete'}
+              {busy ? 'Working…' : usedBy > 0 ? 'Replace & delete' : 'Delete'}
             </button>
             <button type="button" className="btn btn-ghost small" onClick={() => setConfirming(false)}>
               Cancel
@@ -402,7 +402,9 @@ const FILTERS: { key: 'all' | Kind; label: string }[] = [
   { key: 'voice', label: '🎙 Voice' },
 ];
 
-export default function SoundLibrary() {
+/** `onUsesChanged`: a replace/delete changed which clip walks and guides use — the editor
+ *  reloads its copies, so a later save doesn't write the old clip back. */
+export default function SoundLibrary({ onUsesChanged }: { onUsesChanged?: () => void } = {}) {
   const [uploads, setUploads] = useState<UploadListItem[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
@@ -492,6 +494,7 @@ export default function SoundLibrary() {
               upload={u}
               others={clips.filter((c) => c.filename !== u.filename)}
               onChanged={load}
+              onUsesChanged={onUsesChanged}
             />
           ))}
         </div>

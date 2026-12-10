@@ -150,6 +150,9 @@ export class AudioEngine {
   /** A short spatialized navigation ping (eyes-up sonar): a tone at `azimuthDeg`,
    *  a brighter double-length tone for the 'arrive' earcon. Fire-and-forget. */
   ping(azimuthDeg: number, kind: 'nav' | 'arrive' = 'nav'): void {
+    // While the context is suspended its clock stands still: pings would queue at one instant
+    // (their cleanup can't run either) and all sound at once on resume.
+    if (this.ctx.state !== 'running') return;
     const now = this.ctx.currentTime;
     const osc = this.ctx.createOscillator();
     osc.type = 'sine';
@@ -373,7 +376,9 @@ export class AudioEngine {
   private evictStale(t: number): void {
     for (const [id, node] of this.nodes) {
       if (node.wasAudible || t - node.lastAudibleAt < EVICT_AFTER_SEC) continue;
-      if (node.ended) this.finishedIds.add(id);
+      // A "Play once" released while still playing (out of earshot) counts as heard: rebuilt,
+      // it would start over from the beginning.
+      if (node.ended || (node.stopAfter && !node.reload && node.src)) this.finishedIds.add(id);
       this.clearGap(node);
       this.stopSource(node);
       try {
@@ -388,6 +393,19 @@ export class AudioEngine {
     const inUse = new Set<string>([...this.nodes.values()].map((n) => n.url));
     if (this.ambientTarget) inUse.add(this.ambientTarget);
     for (const url of this.buffers.keys()) if (!inUse.has(url)) this.buffers.delete(url);
+  }
+
+  /** Ids of sources that have played out — saved with a run, so a resumed walk doesn't
+   *  replay its "Play once" clips and jump-scares. */
+  finishedSourceIds(): string[] {
+    const out = new Set(this.finishedIds);
+    for (const [id, node] of this.nodes) if (node.ended) out.add(id);
+    return [...out];
+  }
+
+  /** Restore finished sources from a saved run (before they're first heard). */
+  markFinished(ids: Iterable<string>): void {
+    for (const id of ids) this.finishedIds.add(id);
   }
 
   dispose(): void {
