@@ -188,6 +188,24 @@ body {
   color: var(--muted);
   background: var(--panel-2);
 }
+.kind--starter {
+  color: var(--success);
+  background: var(--success-tint);
+}
+.sound-card__top > .kind + .kind {
+  margin-left: 6px;
+}
+.sound-card__top > .row-actions {
+  margin-left: auto;
+}
+.sound-card__share {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--muted);
+  cursor: pointer;
+}
 
 /* ---------- Sounds view ---------- */
 .sounds__head,

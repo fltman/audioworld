@@ -13,7 +13,7 @@ import { DEFAULT_PLAYBACK } from '@audioworld/shared';
 import * as Points from '../models/point';
 import * as Courses from '../models/course';
 import * as Characters from '../models/character';
-import { hiddenFrom, metaFor } from '../models/upload';
+import { libraryViewFor, metaFor } from '../models/upload';
 import { saveImage, saveToLibrary } from './library';
 import { generateImage } from './openrouter';
 import { consumeDaily, DAILY_GENERATE_MAX } from './rateLimit';
@@ -345,11 +345,11 @@ async function run(name: string, args: Record<string, unknown>, ctx: ToolContext
     }
 
     case 'search_library': {
-      const hidden = await hiddenFrom(ctx.user);
+      const view = await libraryViewFor(ctx.user);
       const files = !existsSync(UPLOAD_DIR)
         ? []
         : readdirSync(UPLOAD_DIR)
-            .filter((f) => AUDIO_EXT.test(f) && !hidden.has(f))
+            .filter((f) => AUDIO_EXT.test(f) && view.visible(f))
             .map((f) => ({ f, t: statSync(join(UPLOAD_DIR, f)).mtimeMs }))
             .sort((a, b) => b.t - a.t)
             .map((x) => x.f);

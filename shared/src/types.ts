@@ -686,6 +686,10 @@ export interface UploadListItem {
   kind?: ClipKind;
   /** How many audio points reference this clip (0 = unused). */
   usedBy?: number;
+  /** The viewer may rename/delete it (their own clip, or they're an admin). */
+  mine?: boolean;
+  /** An admin offers this clip to every author (the starter library). */
+  shared?: boolean;
 }
 
 /** Uniform API envelope. */

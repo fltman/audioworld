@@ -64,14 +64,74 @@ export async function markPrivate(filename: string): Promise<void> {
   );
 }
 
-/** Private files this viewer may not see in library listings (others' scout memos). */
-export async function hiddenFrom(viewer: { id: string; role: string }): Promise<Set<string>> {
-  if (viewer.role === 'admin') return new Set();
-  const { rows } = await pool.query<{ filename: string }>(
-    'SELECT filename FROM uploads WHERE private AND owner_id IS DISTINCT FROM $1',
-    [viewer.id]
+/** Library visibility for one viewer. Admins see everything (null). Authors see their own
+ *  files, clips an admin shared as starter sounds, and anything their own walks, guides or
+ *  scout notes already use (so a clip that stops being shared doesn't vanish from them). */
+export interface LibraryView {
+  visible: (filename: string) => boolean;
+  mine: (filename: string) => boolean;
+  shared: (filename: string) => boolean;
+}
+export async function libraryViewFor(viewer: { id: string; role: string }): Promise<LibraryView> {
+  const { rows } = await pool.query<{ filename: string; owner_id: string | null; shared: boolean; private: boolean }>(
+    'SELECT filename, owner_id, shared, private FROM uploads'
   );
-  return new Set(rows.map((r) => r.filename));
+  const own = new Set<string>();
+  const shared = new Set<string>();
+  for (const r of rows) {
+    if (r.owner_id === viewer.id) own.add(r.filename);
+    if (r.shared && !r.private) shared.add(r.filename);
+  }
+  const isAdmin = viewer.role === 'admin';
+  const used = isAdmin ? new Set<string>() : await filenamesUsedBy(viewer.id);
+  return {
+    visible: (f) => isAdmin || own.has(f) || shared.has(f) || used.has(f),
+    mine: (f) => isAdmin || own.has(f),
+    shared: (f) => shared.has(f),
+  };
+}
+
+/** Filenames in /uploads that this user's walks (points, zones), guides or scout notes reference. */
+async function filenamesUsedBy(ownerId: string): Promise<Set<string>> {
+  const urls = new Set<string>();
+  const { rows: points } = await pool.query<{ audio_url: string | null; config: Record<string, unknown> }>(
+    'SELECT p.audio_url, p.config FROM audio_points p JOIN courses c ON c.id = p.course_id WHERE c.owner_id = $1',
+    [ownerId]
+  );
+  for (const r of points) for (const u of pointClipUrls(r.audio_url, r.config ?? {})) urls.add(u);
+  const { rows: courses } = await pool.query<{ zones: unknown }>('SELECT zones FROM courses WHERE owner_id = $1', [ownerId]);
+  for (const c of courses) {
+    if (!Array.isArray(c.zones)) continue;
+    for (const z of c.zones) {
+      const u = (z as { ambienceUrl?: unknown })?.ambienceUrl;
+      if (typeof u === 'string') urls.add(u);
+    }
+  }
+  const { rows: guides } = await pool.query<{ idle_sound_url: string | null }>(
+    'SELECT idle_sound_url FROM characters WHERE owner_id = $1 AND idle_sound_url IS NOT NULL',
+    [ownerId]
+  );
+  for (const g of guides) if (g.idle_sound_url) urls.add(g.idle_sound_url);
+  const { rows: scouts } = await pool.query<{ waypoints: unknown }>('SELECT waypoints FROM scouts WHERE owner_id = $1', [ownerId]);
+  for (const s of scouts) {
+    if (!Array.isArray(s.waypoints)) continue;
+    for (const w of s.waypoints) {
+      const u = (w as { audioUrl?: unknown })?.audioUrl;
+      if (typeof u === 'string') urls.add(u);
+    }
+  }
+  const names = new Set<string>();
+  for (const u of urls) if (u.startsWith('/uploads/')) names.add(u.slice('/uploads/'.length));
+  return names;
+}
+
+/** Offer (or stop offering) a clip to every author. Private files can't be shared. */
+export async function setShared(filename: string, shared: boolean): Promise<void> {
+  await pool.query(
+    `INSERT INTO uploads (filename, shared) VALUES ($1, $2)
+     ON CONFLICT (filename) DO UPDATE SET shared = EXCLUDED.shared AND NOT uploads.private`,
+    [filename, shared]
+  );
 }
 
 /** Mark voice memos uploaded from Scout before files could be private: files a scout set

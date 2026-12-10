@@ -53,6 +53,8 @@ ALTER TABLE uploads ADD COLUMN IF NOT EXISTS owner_id uuid REFERENCES users(id) 
 -- Private files (scout voice memos) are listed only to their owner and admins, never in
 -- the shared sound library or the assistant's library search.
 ALTER TABLE uploads ADD COLUMN IF NOT EXISTS private boolean NOT NULL DEFAULT false;
+-- Shared: an admin's clip offered to every author as a starter sound (others' clips stay hidden).
+ALTER TABLE uploads ADD COLUMN IF NOT EXISTS shared boolean NOT NULL DEFAULT false;
 
 -- Migrate existing tables (columns added after the first release).
 ALTER TABLE audio_points

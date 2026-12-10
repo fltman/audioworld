@@ -27,11 +27,13 @@ export const clipName = (u: UploadListItem): string => u.description || u.filena
 function SoundCard({
   upload,
   others,
+  isAdmin,
   onChanged,
   onUsesChanged,
 }: {
   upload: UploadListItem;
   others: UploadListItem[];
+  isAdmin: boolean;
   onChanged: () => void;
   /** A replace/delete rewrote walks and guides on the server. */
   onUsesChanged?: () => void;
@@ -50,6 +52,24 @@ function SoundCard({
   const usedBy = upload.usedBy ?? 0;
   // A clip in use can't just be deleted (the server refuses): it's replaced, then deleted.
   const replaceMode = usedBy > 0;
+  // Another author's clip (an admin's starter sound): usable, but not renamable or deletable.
+  const editable = upload.mine !== false;
+  const [shared, setShared] = useState(!!upload.shared);
+  const [sharing, setSharing] = useState(false);
+
+  const toggleShared = async (next: boolean) => {
+    setSharing(true);
+    setError(null);
+    setShared(next);
+    try {
+      await api.setUploadShared(upload.filename, next);
+    } catch (e) {
+      setShared(!next);
+      setError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setSharing(false);
+    }
+  };
 
   // Let Gemini listen to the clip and name it, then persist that as the description.
   const enhance = async () => {
@@ -135,33 +155,48 @@ function SoundCard({
     <article className="sound-card">
       <div className="sound-card__top">
         <span className={`kind ${badge.cls}`}>{badge.label}</span>
+        {!editable &&
+          (upload.shared ? (
+            <span className="kind kind--starter" title="A starter sound shared with all authors. You can use it in your walks.">
+              Starter
+            </span>
+          ) : (
+            <span className="kind kind--clip" title="Another author's clip that one of your walks or guides already uses.">
+              In your walks
+            </span>
+          ))}
         <span className="row-actions">
-          <button
-            type="button"
-            className="icon-btn"
-            onClick={() => void enhance()}
-            disabled={enhancing}
-            title="Let the AI listen and name this clip"
-          >
-            {enhancing ? '✨ Naming…' : '✨ Name'}
-          </button>
+          {editable && (
+            <button
+              type="button"
+              className="icon-btn"
+              onClick={() => void enhance()}
+              disabled={enhancing}
+              title="Let the AI listen and name this clip"
+            >
+              {enhancing ? '✨ Naming…' : '✨ Name'}
+            </button>
+          )}
           <button type="button" className="icon-btn" onClick={() => void copy()}>
             {copied ? 'Copied ✓' : '⧉ URL'}
           </button>
-          <button
-            type="button"
-            className="icon-btn icon-btn--danger"
-            onClick={() => setConfirming(true)}
-            title="Delete this clip"
-          >
-            🗑
-          </button>
+          {editable && (
+            <button
+              type="button"
+              className="icon-btn icon-btn--danger"
+              onClick={() => setConfirming(true)}
+              title="Delete this clip"
+            >
+              🗑
+            </button>
+          )}
         </span>
       </div>
       <textarea
         className="sound-card__name"
         placeholder="Untitled clip — add a name…"
         value={desc}
+        readOnly={!editable}
         rows={1}
         title={upload.filename}
         onChange={(e) => setDesc(e.currentTarget.value)}
@@ -182,6 +217,20 @@ function SoundCard({
         </span>
         <span className="muted">{saving ? 'saving…' : flash ? 'saved ✓' : ''}</span>
       </div>
+      {isAdmin && (
+        <label
+          className="sound-card__share"
+          title="Starter sounds: every author sees this clip in their library and can use it. Unshared clips are only seen by whoever added them (and admins)."
+        >
+          <input
+            type="checkbox"
+            checked={shared}
+            disabled={sharing}
+            onChange={(e) => void toggleShared(e.currentTarget.checked)}
+          />
+          Share with all authors
+        </label>
+      )}
 
       {confirming && (
         <div className="sound-card__confirm">
@@ -404,7 +453,10 @@ const FILTERS: { key: 'all' | Kind; label: string }[] = [
 
 /** `onUsesChanged`: a replace/delete changed which clip walks and guides use — the editor
  *  reloads its copies, so a later save doesn't write the old clip back. */
-export default function SoundLibrary({ onUsesChanged }: { onUsesChanged?: () => void } = {}) {
+export default function SoundLibrary({
+  isAdmin = false,
+  onUsesChanged,
+}: { isAdmin?: boolean; onUsesChanged?: () => void } = {}) {
   const [uploads, setUploads] = useState<UploadListItem[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
@@ -493,6 +545,7 @@ export default function SoundLibrary({ onUsesChanged }: { onUsesChanged?: () => 
               key={u.url}
               upload={u}
               others={clips.filter((c) => c.filename !== u.filename)}
+              isAdmin={isAdmin}
               onChanged={load}
               onUsesChanged={onUsesChanged}
             />

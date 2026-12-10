@@ -256,6 +256,12 @@ export const api = {
       `/api/upload/${encodeURIComponent(filename)}`,
       jsonBody('PATCH', { description })
     ),
+  /** Admin: offer a clip to every author as a starter sound (or stop offering it). */
+  setUploadShared: (filename: string, shared: boolean) =>
+    request<{ filename: string; shared: boolean }>(
+      `/api/upload/${encodeURIComponent(filename)}`,
+      jsonBody('PATCH', { shared })
+    ),
 
   // Find notable places (OpenStreetMap) within a map area, to turn into audio points.
   discover: (bbox: BBox, categories: PlaceCategory[]) =>

@@ -1,6 +1,6 @@
 # Sounds – ljudbiblioteket
 
-Fliken **Sounds** samlar alla ljudklipp som laddats upp eller genererats – i punkter, stopp, zoner, guider och av AI-assistenten. Biblioteket är gemensamt för alla som bygger rundor. Rubriken visar antalet klipp: "Sound library (n)".
+Fliken **Sounds** samlar alla ljudklipp som laddats upp eller genererats – i punkter, stopp, zoner, guider och av AI-assistenten. Du ser dina egna klipp och de **startljud** som en admin delat med alla författare. Andra författares klipp syns inte, och ingen annan ser dina. Ett klipp som någon av dina rundor eller guider redan använder syns alltid. Rubriken visar antalet klipp: "Sound library (n)".
 
 ## ✨ Generate {#generera}
 
@@ -39,6 +39,9 @@ Varje klipp visas som ett kort:
 | **Spelaren** | Lyssna på klippet. |
 | **Storlek** | Filens storlek i KB. |
 | **Used n×** / **Unused** | Hur många punkter och zonbakgrunder som använder klippet. |
+| **Starter** | Ett startljud som en admin delat. Du kan använda det i dina rundor men inte döpa om eller ta bort det. |
+| **In your walks** | En annan författares klipp som någon av dina rundor eller guider redan använder. Det spelar som vanligt, men du kan inte döpa om eller ta bort det. |
+| **Share with all authors** | Bara för admin: kryssa i för att göra klippet till ett startljud som alla författare ser. Kryssa ur så försvinner det ur andras bibliotek, men rundor som redan använder det spelar det fortfarande. |
 
 ## Ta bort och ersätta {#ta-bort}
 

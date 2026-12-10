@@ -1213,7 +1213,7 @@ export default function App() {
           </div>
         ) : workTab === 'sounds' ? (
           <div className={`workspace-panel${helpOpen ? ' is-hidden' : ''}`}>
-            <SoundLibrary onUsesChanged={() => void reloadAfterClipChange()} />
+            <SoundLibrary isAdmin={user.role === 'admin'} onUsesChanged={() => void reloadAfterClipChange()} />
           </div>
         ) : workTab === 'guides' ? (
           <div className={`workspace-panel${helpOpen ? ' is-hidden' : ''}`}>

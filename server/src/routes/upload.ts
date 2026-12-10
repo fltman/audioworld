@@ -8,12 +8,13 @@ import { UPLOAD_DIR } from '../env';
 import { requireRole, type AuthUser, type AuthedRequest } from '../lib/auth';
 import { asyncHandler } from '../lib/http';
 import { StorageFullError, assertRoom } from '../lib/storage';
-import { claim, clipUsageCounts, deleteMeta, hiddenFrom, isClipPublished, isClipReferenced, markPrivate, metaFor, ownersOf, replaceClipUrl, setDescription } from '../models/upload';
+import { claim, clipUsageCounts, deleteMeta, isClipPublished, libraryViewFor, isClipReferenced, markPrivate, metaFor, ownersOf, replaceClipUrl, setDescription, setShared } from '../models/upload';
 
 export const uploadRouter = Router();
 
 /**
- * The library is shared for reuse, but only whoever added a file (or an admin) may rename,
+ * Authors see their own clips plus starter clips an admin shared; only whoever added a file
+ * (or an admin) may rename,
  * replace or delete it — one author can't break another author's walks. Files from before
  * ownership was recorded have no owner: admins only.
  */
@@ -104,11 +105,11 @@ uploadRouter.get(
   '/',
   asyncHandler(async (req: AuthedRequest, res) => {
     const audioOnly = req.user?.role !== 'admin';
-    const hidden = await hiddenFrom(req.user!);
+    const view = await libraryViewFor(req.user!);
     const files = !existsSync(UPLOAD_DIR)
       ? []
       : readdirSync(UPLOAD_DIR)
-          .filter((filename) => (!audioOnly || LIBRARY_AUDIO.test(filename)) && !hidden.has(filename))
+          .filter((filename) => (!audioOnly || LIBRARY_AUDIO.test(filename)) && view.visible(filename))
           .map((filename) => ({ filename, stat: statSync(join(UPLOAD_DIR, filename)) }))
           .filter(({ stat }) => stat.isFile())
           .sort((a, b) => b.stat.mtimeMs - a.stat.mtimeMs);
@@ -121,6 +122,8 @@ uploadRouter.get(
       description: meta.get(filename)?.description,
       kind: meta.get(filename)?.kind,
       usedBy: usage.get(`/uploads/${filename}`) ?? 0,
+      mine: view.mine(filename),
+      shared: view.shared(filename),
     }));
     res.json({ success: true, data });
   })
@@ -140,7 +143,20 @@ uploadRouter.patch(
       return;
     }
     if (!(await mayModify(req.user, filename))) return void notYours(res);
-    const raw = (req.body as { description?: unknown } | undefined)?.description;
+    const body = (req.body ?? {}) as { description?: unknown; shared?: unknown };
+    // Sharing a clip with every author is an admin decision (the starter library).
+    if (typeof body.shared === 'boolean') {
+      if (req.user?.role !== 'admin') {
+        res.status(403).json({ success: false, error: 'Only an admin can share clips with all authors' });
+        return;
+      }
+      await setShared(filename, body.shared);
+      if (body.description === undefined) {
+        res.json({ success: true, data: { filename, shared: body.shared } });
+        return;
+      }
+    }
+    const raw = body.description;
     const description = typeof raw === 'string' ? raw.trim().slice(0, 200) : '';
     await setDescription(filename, description);
     res.json({ success: true, data: { filename, description } });
