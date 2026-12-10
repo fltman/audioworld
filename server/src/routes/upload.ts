@@ -8,7 +8,7 @@ import { UPLOAD_DIR } from '../env';
 import { requireRole, type AuthUser, type AuthedRequest } from '../lib/auth';
 import { asyncHandler } from '../lib/http';
 import { StorageFullError, assertRoom } from '../lib/storage';
-import { claim, clipUsageCounts, deleteMeta, isClipPublished, isClipReferenced, metaFor, ownersOf, replaceClipUrl, setDescription } from '../models/upload';
+import { claim, clipUsageCounts, deleteMeta, hiddenFrom, isClipPublished, isClipReferenced, markPrivate, metaFor, ownersOf, replaceClipUrl, setDescription } from '../models/upload';
 
 export const uploadRouter = Router();
 
@@ -74,7 +74,7 @@ const storage = multer.diskStorage({
 
 const upload = multer({
   storage,
-  limits: { fileSize: 25 * 1024 * 1024 },
+  limits: { fileSize: 25 * 1024 * 1024, files: 1, fields: 5, fieldSize: 10_000, parts: 6 },
   fileFilter: (_req, file, cb) => {
     if (file.mimetype.startsWith('audio/')) cb(null, true);
     else cb(new Error('Only audio files are allowed'));
@@ -87,7 +87,7 @@ const imageStorage = multer.diskStorage({
 });
 const imageUpload = multer({
   storage: imageStorage,
-  limits: { fileSize: 15 * 1024 * 1024 },
+  limits: { fileSize: 15 * 1024 * 1024, files: 1, fields: 5, fieldSize: 10_000, parts: 6 },
   fileFilter: (_req, file, cb) => {
     if (Object.prototype.hasOwnProperty.call(IMAGE_EXT_BY_MIME, file.mimetype.toLowerCase())) {
       cb(null, true);
@@ -104,10 +104,11 @@ uploadRouter.get(
   '/',
   asyncHandler(async (req: AuthedRequest, res) => {
     const audioOnly = req.user?.role !== 'admin';
+    const hidden = await hiddenFrom(req.user!);
     const files = !existsSync(UPLOAD_DIR)
       ? []
       : readdirSync(UPLOAD_DIR)
-          .filter((filename) => !audioOnly || LIBRARY_AUDIO.test(filename))
+          .filter((filename) => (!audioOnly || LIBRARY_AUDIO.test(filename)) && !hidden.has(filename))
           .map((filename) => ({ filename, stat: statSync(join(UPLOAD_DIR, filename)) }))
           .filter(({ stat }) => stat.isFile())
           .sort((a, b) => b.stat.mtimeMs - a.stat.mtimeMs);
@@ -140,7 +141,7 @@ uploadRouter.patch(
     }
     if (!(await mayModify(req.user, filename))) return void notYours(res);
     const raw = (req.body as { description?: unknown } | undefined)?.description;
-    const description = typeof raw === 'string' ? raw.trim() : '';
+    const description = typeof raw === 'string' ? raw.trim().slice(0, 200) : '';
     await setDescription(filename, description);
     res.json({ success: true, data: { filename, description } });
   })
@@ -210,7 +211,7 @@ uploadRouter.delete(
     if (await isClipReferenced(`/uploads/${filename}`)) {
       res.status(409).json({
         success: false,
-        error: 'A walk, zone or guide still uses this clip. Replace it with another clip first.',
+        error: 'A walk, zone, guide or scout note still uses this clip. Replace it with another clip, or delete the scout note first.',
       });
       return;
     }
@@ -239,12 +240,15 @@ uploadRouter.post('/', (req, res) => {
     };
     const file = req.file;
     const user = (req as AuthedRequest).user!;
+    // `?private=1`: a scout voice memo — the uploader's own, kept out of the shared library.
+    const isPrivate = req.query.private === '1';
     let release = () => {};
     assertRoom(user, file.size)
       .then((r) => {
         release = r;
         return claim(file.filename, user.id);
       })
+      .then(() => (isPrivate ? markPrivate(file.filename) : undefined))
       .then(() => res.status(201).json({ success: true, data }))
       .finally(() => release())
       .catch((e: unknown) => {

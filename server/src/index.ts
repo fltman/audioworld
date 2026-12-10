@@ -40,6 +40,8 @@ async function main(): Promise<void> {
   // Files from before uploads had owners: hand each to the one author who uses it.
   const owned = await Uploads.backfillOwners(readdirSync(UPLOAD_DIR).filter((f) => !f.startsWith('.')));
   if (owned) console.log(`Gave ${owned} older file(s) an owner`);
+  const hidden = await Uploads.backfillPrivate();
+  if (hidden) console.log(`Hid ${hidden} scout voice memo(s) from the shared library`);
 
   const app = express();
   // Behind Caddy (one hop): trust it so req.ip is the real client IP, which the
@@ -130,6 +132,9 @@ async function main(): Promise<void> {
       process.exit(0);
     }, 25_000).unref();
   };
+  // A stray rejected promise (a best-effort mail, a fire-and-forget write) must not take
+  // the whole server down for everyone: log it instead.
+  process.on('unhandledRejection', (reason) => console.error('Unhandled rejection:', reason));
   process.on('SIGTERM', () => stop('SIGTERM'));
   process.on('SIGINT', () => stop('SIGINT'));
 }

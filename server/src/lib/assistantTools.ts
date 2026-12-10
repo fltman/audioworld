@@ -13,7 +13,7 @@ import { DEFAULT_PLAYBACK } from '@audioworld/shared';
 import * as Points from '../models/point';
 import * as Courses from '../models/course';
 import * as Characters from '../models/character';
-import { metaFor } from '../models/upload';
+import { hiddenFrom, metaFor } from '../models/upload';
 import { saveImage, saveToLibrary } from './library';
 import { generateImage } from './openrouter';
 import { consumeDaily, DAILY_GENERATE_MAX } from './rateLimit';
@@ -27,6 +27,7 @@ import {
   listVoices,
 } from './eleven';
 import { UPLOAD_DIR } from '../env';
+import { requireRoomById, StorageFullError } from './storage';
 
 /** What a tool needs to act on the author's behalf (within their own course). */
 export interface ToolContext {
@@ -41,33 +42,15 @@ export interface ToolContext {
   guideIds: Set<string>;
 }
 
-/** Every guide id a point in the course refers to (a path's guide, a stop's narrator). */
-function guideIdsUsedBy(points: AudioPoint[]): Set<string> {
-  const ids = new Set<string>();
-  const walk = (v: unknown): void => {
-    if (Array.isArray(v)) v.forEach(walk);
-    else if (v && typeof v === 'object') {
-      for (const [k, x] of Object.entries(v)) {
-        if (k === 'characterId' && typeof x === 'string') ids.add(x);
-        else walk(x);
-      }
-    }
-  };
-  walk(points);
-  return ids;
-}
-
 /**
  * The guides the assistant may see, use or change on this course: the caller's own, the
- * course owner's, ones the course's points already use, and old guides with no owner
- * (only an admin lists those). Not every user's guides, so an admin helping on someone's
- * walk doesn't hand the model (or a prompt injected into the course) everybody's personas.
+ * course owner's, and old guides with no owner (only an admin lists those). Not every
+ * user's guides, so an admin helping on someone's walk doesn't hand the model (or a prompt
+ * injected into the course) everybody's personas. A guide id the course's points merely
+ * mention doesn't count: anyone can copy one from a published walk into their own.
  */
-export function guidesInReach(all: Character[], user: AuthUser, course: Course, points: AudioPoint[]): Character[] {
-  const used = guideIdsUsedBy(points);
-  return all.filter(
-    (g) => g.ownerId == null || g.ownerId === user.id || g.ownerId === course.ownerId || used.has(g.id)
-  );
+export function guidesInReach(all: Character[], user: AuthUser, course: Course, _points: AudioPoint[]): Character[] {
+  return all.filter((g) => g.ownerId == null || g.ownerId === user.id || g.ownerId === course.ownerId);
 }
 
 /** Whether a tool may use or change this guide (see guidesInReach). */
@@ -228,6 +211,13 @@ export function pointForModel(p: AudioPoint): Record<string, unknown> {
 /** The author's daily generation budget — the same one /api/generate draws from, so the
  *  assistant can't be used to get around it. Counts one generation; fails when it's spent. */
 async function dailyCheck(ctx: ToolContext): Promise<ToolResult | null> {
+  // A full account: say so before paying the provider for a file that couldn't be kept.
+  try {
+    await requireRoomById(ctx.user.id);
+  } catch (e) {
+    if (e instanceof StorageFullError) return fail(`${e.message} (Tell the author; don't retry.)`);
+    throw e;
+  }
   const used = await consumeDaily(ctx.user.id, 'generate');
   return used > DAILY_GENERATE_MAX
     ? fail(`Daily generation limit reached (${DAILY_GENERATE_MAX}); it resets tomorrow (UTC).`)
@@ -355,10 +345,11 @@ async function run(name: string, args: Record<string, unknown>, ctx: ToolContext
     }
 
     case 'search_library': {
+      const hidden = await hiddenFrom(ctx.user);
       const files = !existsSync(UPLOAD_DIR)
         ? []
         : readdirSync(UPLOAD_DIR)
-            .filter((f) => AUDIO_EXT.test(f))
+            .filter((f) => AUDIO_EXT.test(f) && !hidden.has(f))
             .map((f) => ({ f, t: statSync(join(UPLOAD_DIR, f)).mtimeMs }))
             .sort((a, b) => b.t - a.t)
             .map((x) => x.f);

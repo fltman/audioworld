@@ -78,6 +78,12 @@ export async function assertRoom(user: AuthUser, extraBytes: number): Promise<()
   return release;
 }
 
+/** Throw StorageFullError if the author is already (nearly) at their cap: checked before
+ *  paying an AI provider for a file that then couldn't be kept. */
+export async function requireRoomById(userId: string): Promise<void> {
+  (await assertRoomById(userId, 512 * 1024))();
+}
+
 /** assertRoom for a user known only by id (generated files saved on their behalf). */
 export async function assertRoomById(userId: string, extraBytes: number): Promise<() => void> {
   const { rows } = await pool.query<{ id: string; email: string; role: AuthUser['role'] }>(

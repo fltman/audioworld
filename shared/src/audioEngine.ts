@@ -53,7 +53,19 @@ interface SourceNode {
   gapTimer: number | null;
   /** ctx time this source was last audible, for releasing ones left far behind. */
   lastAudibleAt: number;
+  /** ctx time the current source starts(ed) and its buffer offset, to measure drift
+   *  against the shared timeline of a global source. */
+  startCtx: number;
+  startOff: number;
+  /** ctx time of the last drift correction, so a resync can't thrash. */
+  lastResync: number;
+  /** Timed by the shared clock: gapped iterations are scheduled from it, not a timer. */
+  globalSync: boolean;
 }
+
+/** Re-seek a global loop when it drifts this far from the shared timeline (seconds). */
+const RESYNC_DRIFT_SEC = 0.25;
+const RESYNC_MIN_INTERVAL_SEC = 5;
 
 /** Loudness of a zone's ambient bed when the zone doesn't set `ambienceVolume`. */
 export const DEFAULT_AMBIENCE_VOLUME = 0.6;
@@ -111,6 +123,7 @@ export class AudioEngine {
   private ambient: { src: AudioBufferSourceNode; gain: GainNode } | null = null;
   /** Desired ambient URL — guards the async decode against a zone change mid-load. */
   private ambientTarget: string | null = null;
+  private disposed = false;
   /** Latest desired ambient volume, applied even if set while the bed is still loading. */
   private ambientVolume = DEFAULT_AMBIENCE_VOLUME;
   /** Pending ambient fade-out stop timers, cancelled on dispose. */
@@ -246,7 +259,7 @@ export class AudioEngine {
 
   private async startAmbient(url: string): Promise<void> {
     await this.loadBuffer(url);
-    if (this.ambientTarget !== url) return; // zone changed while decoding
+    if (this.disposed || this.ambientTarget !== url) return; // zone changed while decoding
     const buffer = this.buffers.get(url);
     if (!buffer) {
       // Failed (or still loading elsewhere): try again shortly while we're still in the zone.
@@ -322,8 +335,12 @@ export class AudioEngine {
 
       // Air-absorption: dull the far side of the field.
       if (fs.cutoffHz != null) node.lowpass.frequency.setTargetAtTime(fs.cutoffHz, t, CUTOFF_TC);
-      // Doppler: nudge the pitch of whatever source is currently playing.
-      if (fs.playbackRate != null) {
+      node.globalSync = fs.startOffsetSec != null && (node.loop || node.loopGapMs > 0);
+      // Doppler: nudge the pitch of whatever source is currently playing. Not for loops
+      // on the shared timeline: a pitch shift is a tempo shift and would drift the phase.
+      if (node.globalSync) {
+        node.rate = 1;
+      } else if (fs.playbackRate != null) {
         node.rate = fs.playbackRate;
         if (node.src) node.src.playbackRate.setTargetAtTime(fs.playbackRate, t, RATE_TC);
       }
@@ -338,7 +355,9 @@ export class AudioEngine {
         // audible, rather than leaving it silent for the rest of the walk.
         if (!this.buffers.has(node.url)) this.retryLoad(node.url);
 
-        if (!node.ended) {
+        if (!node.ended && node.globalSync) {
+          this.syncGlobal(node, fs.startOffsetSec ?? 0, t);
+        } else if (!node.ended) {
           if (!node.src && node.gapTimer === null) {
             this.startSource(node, fs.startOffsetSec); // first play (seeks global sources into sync)
           } else if (entering && node.reload) {
@@ -365,6 +384,29 @@ export class AudioEngine {
       this.lastSweep = t;
       this.evictStale(t);
     }
+  }
+
+  /**
+   * Keep a looping global source on the shared timeline. One period is the clip plus its
+   * gap; inside the gap it stays silent and the next iteration is scheduled on the audio
+   * clock (no wall-clock timer to accumulate jitter). A playing source that has drifted —
+   * the server clock offset arrived late, iOS suspended the context — is re-seeked.
+   */
+  private syncGlobal(node: SourceNode, clockSec: number, t: number): void {
+    const buffer = this.buffers.get(node.url);
+    if (!buffer || buffer.duration <= 0) return;
+    const dur = buffer.duration;
+    const period = dur + node.loopGapMs / 1000;
+    const phase = ((clockSec % period) + period) % period;
+    if (node.src) {
+      if (t - node.lastResync < RESYNC_MIN_INTERVAL_SEC) return;
+      const actual = (((node.startOff + (t - node.startCtx)) % period) + period) % period;
+      const drift = ((((phase - actual) % period) + period * 1.5) % period) - period / 2;
+      if (Math.abs(drift) <= RESYNC_DRIFT_SEC) return;
+      node.lastResync = t;
+    }
+    if (phase < dur) this.startSource(node, phase);
+    else this.startSource(node, 0, t + (period - phase));
   }
 
   /**
@@ -409,6 +451,8 @@ export class AudioEngine {
   }
 
   dispose(): void {
+    this.disposed = true;
+    this.ambientTarget = null;
     for (const node of this.nodes.values()) {
       this.clearGap(node);
       this.stopSource(node);
@@ -478,6 +522,10 @@ export class AudioEngine {
       loopGapMs: 0,
       gapTimer: null,
       lastAudibleAt: this.ctx.currentTime,
+      startCtx: 0,
+      startOff: 0,
+      lastResync: -Infinity,
+      globalSync: false,
     };
     this.nodes.set(fs.id, node);
     void this.loadBuffer(fs.url);
@@ -488,7 +536,7 @@ export class AudioEngine {
    * (Re)start playback for a node. `offsetSec` seeks into the buffer so global/shared
    * sources begin at the same point in the loop on every device. No-op until decoded.
    */
-  private startSource(node: SourceNode, offsetSec = 0): void {
+  private startSource(node: SourceNode, offsetSec = 0, when = 0): void {
     const buffer = this.buffers.get(node.url);
     if (!buffer) return; // not decoded yet — retried on the next audible frame
     this.clearGap(node);
@@ -503,6 +551,7 @@ export class AudioEngine {
       if (src !== node.src) return;
       node.src = null;
       if (node.loop) return; // native seamless loop never ends on its own
+      if (node.globalSync) return; // the next update() schedules the next iteration
       if (node.loopGapMs > 0 && node.wasAudible) {
         // Gapped loop: wait out the silence, then play the next iteration if still audible.
         node.gapTimer = window.setTimeout(() => {
@@ -516,8 +565,10 @@ export class AudioEngine {
     node.src = src;
     const dur = buffer.duration;
     const off = dur > 0 ? ((offsetSec % dur) + dur) % dur : 0;
+    node.startCtx = Math.max(when, this.ctx.currentTime);
+    node.startOff = off;
     try {
-      src.start(0, off);
+      src.start(when, off);
     } catch {
       /* start races */
     }
@@ -559,7 +610,7 @@ export class AudioEngine {
   }
 
   private async loadBuffer(url: string): Promise<void> {
-    if (this.buffers.has(url) || this.loading.has(url)) return;
+    if (this.disposed || this.buffers.has(url) || this.loading.has(url)) return;
     this.loading.add(url);
     try {
       const res = await fetch(url, { mode: 'cors' });

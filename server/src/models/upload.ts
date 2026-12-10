@@ -55,6 +55,43 @@ export async function claim(filename: string, ownerId: string): Promise<void> {
   );
 }
 
+/** Keep a file out of the shared library (scout voice memos). */
+export async function markPrivate(filename: string): Promise<void> {
+  await pool.query(
+    `INSERT INTO uploads (filename, private) VALUES ($1, true)
+     ON CONFLICT (filename) DO UPDATE SET private = true`,
+    [filename]
+  );
+}
+
+/** Private files this viewer may not see in library listings (others' scout memos). */
+export async function hiddenFrom(viewer: { id: string; role: string }): Promise<Set<string>> {
+  if (viewer.role === 'admin') return new Set();
+  const { rows } = await pool.query<{ filename: string }>(
+    'SELECT filename FROM uploads WHERE private AND owner_id IS DISTINCT FROM $1',
+    [viewer.id]
+  );
+  return new Set(rows.map((r) => r.filename));
+}
+
+/** Mark voice memos uploaded from Scout before files could be private: files a scout set
+ *  references that no walk or guide uses. Idempotent; runs at startup. */
+export async function backfillPrivate(): Promise<number> {
+  const { rowCount } = await pool.query(
+    `UPDATE uploads u SET private = true
+      WHERE NOT u.private
+        AND EXISTS (SELECT 1 FROM scouts s WHERE s.waypoints::text LIKE '%/uploads/' || u.filename || '"%')
+        AND NOT EXISTS (SELECT 1 FROM audio_points p
+                         WHERE p.audio_url LIKE '%/uploads/' || u.filename
+                            OR p.config::text LIKE '%/uploads/' || u.filename || '"%')
+        AND NOT EXISTS (SELECT 1 FROM courses c
+                         WHERE c.zones::text LIKE '%/uploads/' || u.filename || '"%'
+                            OR c.published::text LIKE '%/uploads/' || u.filename || '"%')
+        AND NOT EXISTS (SELECT 1 FROM characters ch WHERE ch.idle_sound_url LIKE '%/uploads/' || u.filename)`
+  );
+  return rowCount ?? 0;
+}
+
 /** Owner of each of the given files (null = unknown/legacy), keyed by filename. */
 export async function ownersOf(filenames: string[]): Promise<Map<string, string | null>> {
   const map = new Map<string, string | null>();
@@ -102,6 +139,15 @@ export async function clipUsageCounts(): Promise<Map<string, number>> {
   for (const r of rows) {
     for (const u of pointClipUrls(r.audio_url, r.config ?? {})) {
       counts.set(u, (counts.get(u) ?? 0) + 1);
+    }
+  }
+  // A scout note's voice memo counts too, so it isn't offered up for deletion.
+  const { rows: scouts } = await pool.query<{ waypoints: unknown }>('SELECT waypoints FROM scouts');
+  for (const s of scouts) {
+    if (!Array.isArray(s.waypoints)) continue;
+    for (const w of s.waypoints) {
+      const u = (w as { audioUrl?: unknown })?.audioUrl;
+      if (typeof u === 'string' && u.startsWith('/uploads/')) counts.set(u, (counts.get(u) ?? 0) + 1);
     }
   }
   // Zone background loops too, so the library never offers one up as unused.
@@ -219,7 +265,8 @@ export async function isClipReferenced(url: string): Promise<boolean> {
     // `%<url>` also catches an absolute link to the same file (https://<site>/uploads/…).
     `SELECT EXISTS (SELECT 1 FROM audio_points WHERE audio_url LIKE $1 OR config::text LIKE $2)
          OR EXISTS (SELECT 1 FROM courses WHERE image_url LIKE $1 OR zones::text LIKE $2 OR published::text LIKE $2)
-         OR EXISTS (SELECT 1 FROM characters WHERE idle_sound_url LIKE $1) AS used`,
+         OR EXISTS (SELECT 1 FROM characters WHERE idle_sound_url LIKE $1)
+         OR EXISTS (SELECT 1 FROM scouts WHERE waypoints::text LIKE $2) AS used`,
     [`%${likeEscape(url)}`, `%${likeEscape(url)}"%`]
   );
   return rows[0].used;

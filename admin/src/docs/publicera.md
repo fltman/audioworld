@@ -19,7 +19,7 @@ Efter etiketten står när rundan senast publicerades.
 ## Publish och Publish changes {#publicera}
 
 - **Publish** (första gången) eller **Publish changes** (därefter) skickar ut den nuvarande versionen till besökarna. Under tiden står det **Publishing…**.
-- Knappen är grå när det inte finns något nytt att publicera, och när flight check hittat fel – för muspekaren över den för att se "Fix the flight-check errors first".
+- Knappen är grå när det inte finns något nytt att publicera, och när flight check hittat fel – för muspekaren över den för att se "Fix the flight-check errors first". Den är också grå medan du har ett ljud eller zoner som inte är sparade: publiceringen tar det som är sparat, så spara först.
 - Saknas en ljudfil som rundan använder (till exempel ett klipp som tagits bort från servern) stoppas publiceringen med ett meddelande som nämner filen. Välj ett nytt klipp i punkten och publicera igen.
 
 Besökare som redan går rundan fortsätter med den version de laddade. Nya besökare får den nya.

@@ -6,7 +6,8 @@ import HelpLink from './HelpLink';
 
 interface Props {
   characters: Character[];
-  onChange: (next: Character[]) => void;
+  /** A state setter: updates are functional, so quick successive saves don't drop each other. */
+  onChange: (next: Character[] | ((prev: Character[]) => Character[])) => void;
 }
 
 interface FormState {
@@ -96,10 +97,10 @@ export default function CharacterManager({ characters, onChange }: Props) {
     try {
       if (form.id) {
         const updated = await api.updateCharacter(form.id, input);
-        onChange(characters.map((c) => (c.id === updated.id ? updated : c)).sort(byName));
+        onChange((prev) => prev.map((c) => (c.id === updated.id ? updated : c)).sort(byName));
       } else {
         const created = await api.createCharacter(input);
-        onChange([...characters, created].sort(byName));
+        onChange((prev) => [...prev, created].sort(byName));
       }
       setForm(null);
     } catch (e) {
@@ -113,7 +114,7 @@ export default function CharacterManager({ characters, onChange }: Props) {
     setError(null);
     try {
       await api.deleteCharacter(c.id);
-      onChange(characters.filter((x) => x.id !== c.id));
+      onChange((prev) => prev.filter((x) => x.id !== c.id));
       if (form?.id === c.id) setForm(null);
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
@@ -130,7 +131,7 @@ export default function CharacterManager({ characters, onChange }: Props) {
         voiceName: c.voiceName,
         idleSoundUrl: c.idleSoundUrl,
       });
-      onChange([...characters, created].sort(byName));
+      onChange((prev) => [...prev, created].sort(byName));
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
     }

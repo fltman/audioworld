@@ -1,4 +1,4 @@
-import type { AcousticZone, AudioPoint, AudioSource, Coordinates } from '@audioworld/shared';
+import type { AcousticZone, AudioPoint, AudioSource, Course } from '@audioworld/shared';
 import { clipUrls, courseBounds } from '@audioworld/shared';
 import { API_URL, absoluteAudioUrl } from '../api';
 
@@ -21,6 +21,45 @@ const TILE_BATCH = 6; // small concurrency — don't hammer the tile server
 
 const cacheName = (courseId: string): string => `aw-pack-${PACK_VERSION}-${courseId}`;
 const markerKey = (courseId: string): string => `aw-pack:${courseId}`;
+/** The app itself (index.html + its hashed JS/CSS), refreshed on every download so a
+ *  walk saved for offline can also be opened with no connection. Shared by all walks. */
+const SHELL_CACHE = 'aw-shell';
+
+/** Save the page the listener is running now, so it reopens offline. Best-effort. */
+async function cacheShell(): Promise<void> {
+  const origin = location.origin;
+  const urls = new Set<string>([`${origin}/`, `${origin}/manifest.webmanifest`, `${origin}/icon.svg`]);
+  for (const e of performance.getEntriesByType('resource')) {
+    try {
+      const u = new URL(e.name);
+      if (u.origin === origin && u.pathname.startsWith('/assets/')) urls.add(u.href);
+    } catch {
+      /* not a URL */
+    }
+  }
+  for (const el of document.querySelectorAll<HTMLScriptElement | HTMLLinkElement>('script[src], link[rel="stylesheet"][href], link[rel="modulepreload"][href]')) {
+    const href = 'src' in el && el.src ? el.src : (el as HTMLLinkElement).href;
+    try {
+      const u = new URL(href, origin);
+      if (u.origin === origin && u.pathname.startsWith('/assets/')) urls.add(u.href);
+    } catch {
+      /* skip */
+    }
+  }
+  // Only the current build: old hashed files would just pile up.
+  await caches.delete(SHELL_CACHE).catch(() => false);
+  const cache = await caches.open(SHELL_CACHE);
+  await Promise.all(
+    [...urls].map(async (u) => {
+      try {
+        const r = await fetch(u, { cache: 'no-cache' });
+        if (r.ok) await cache.put(u, r);
+      } catch {
+        /* skip */
+      }
+    })
+  );
+}
 
 export interface PackMeta {
   at: number;
@@ -160,17 +199,20 @@ async function inBatches<T>(
  * swallowed so one dead clip or tile can't abort the whole pack.
  */
 export async function downloadPack(
-  courseId: string,
+  course: Course,
   points: AudioPoint[],
-  zones: AcousticZone[],
-  publishedAt: string | null | undefined,
-  route: Coordinates[] | undefined,
   onProgress?: (p: PackProgress) => void
 ): Promise<PackMeta> {
   if (!offlineSupported()) throw new Error('Offline is not available in this browser');
-  // Start clean: an update after a republish must not keep the old version's clips
-  // (upload names are unique, so they would only pile up).
-  await caches.delete(cacheName(courseId)).catch(() => false);
+  const courseId = course.id;
+  const zones: AcousticZone[] = course.zones ?? [];
+  const route = course.route;
+  const publishedAt = course.publishedAt;
+  // Fill a fresh side cache and only swap it in once complete: an update in weak signal
+  // must not leave the listener with neither the old copy nor the new one. Starting
+  // clean also drops an older version's clips (upload names are unique, they'd pile up).
+  const tmpName = `${cacheName(courseId)}-tmp`;
+  await caches.delete(tmpName).catch(() => false);
 
   // The map covers the planned route too, where it runs past the points.
   const b = courseBounds(points);
@@ -184,7 +226,7 @@ export async function downloadPack(
   }
   const audio = audioUrlsOf(points, zones);
   const { tiles, capped } = b ? collectTiles(b) : { tiles: [], capped: false };
-  const cache = await caches.open(cacheName(courseId));
+  const cache = await caches.open(tmpName);
 
   const total = audio.length + tiles.length;
   let done = 0;
@@ -195,13 +237,25 @@ export async function downloadPack(
 
   // The walk itself, so the start page opens in a dead zone too (the service worker serves
   // it when the network fails). Best-effort: the clips matter more.
-  try {
-    const walkUrl = `${API_URL}/api/courses/${courseId}/published`;
-    const r = await fetch(walkUrl);
-    if (r.ok) await cache.put(walkUrl, r);
-  } catch {
-    /* the start page then needs a connection */
+  const walkUrls = [`${API_URL}/api/courses/${courseId}/published`];
+  // Its share address too (`/<user>/<slug>` resolves through these), so the link opens offline.
+  if (course.slug) {
+    const slug = encodeURIComponent(course.slug);
+    walkUrls.push(
+      course.ownerUsername
+        ? `${API_URL}/api/courses/by-path/${encodeURIComponent(course.ownerUsername)}/${slug}`
+        : `${API_URL}/api/courses/by-slug/${slug}`
+    );
   }
+  for (const walkUrl of walkUrls) {
+    try {
+      const r = await fetch(walkUrl);
+      if (r.ok) await cache.put(walkUrl, r);
+    } catch {
+      /* the start page then needs a connection */
+    }
+  }
+  await cacheShell().catch(() => {});
 
   let missing = 0;
   for (const u of audio) {
@@ -224,6 +278,15 @@ export async function downloadPack(
     bump();
   });
 
+  // Swap the finished copy in.
+  await caches.delete(cacheName(courseId)).catch(() => false);
+  const final = await caches.open(cacheName(courseId));
+  for (const req of await cache.keys()) {
+    const r = await cache.match(req);
+    if (r) await final.put(req, r);
+  }
+  await caches.delete(tmpName).catch(() => false);
+
   const meta: PackMeta = {
     at: Date.now(),
     tiles: tiles.length,
@@ -244,6 +307,7 @@ export async function downloadPack(
 export async function removePack(courseId: string): Promise<void> {
   try {
     await caches.delete(cacheName(courseId));
+    await caches.delete(`${cacheName(courseId)}-tmp`);
   } finally {
     localStorage.removeItem(markerKey(courseId));
   }

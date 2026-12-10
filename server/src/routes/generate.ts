@@ -4,6 +4,7 @@ import { ValidationError } from '../lib/mapping';
 import { DAILY_GENERATE_MAX, dailyQuota, rateLimit } from '../lib/rateLimit';
 import { requireRole, type AuthedRequest } from '../lib/auth';
 import { saveToLibrary } from '../lib/library';
+import { requireRoomById } from '../lib/storage';
 import {
   ElevenError,
   elevenConfigured,
@@ -25,6 +26,11 @@ const byUser = (req: import('express').Request): string =>
 generateRouter.use(rateLimit({ windowMs: 60_000, max: 20, key: byUser }));
 // Bounds a single account's daily spend even at the sustained minute-rate.
 const dailyPaidLimit = dailyQuota('generate', DAILY_GENERATE_MAX);
+// Before the daily allowance and the provider: a full account gets a clear 413 for free.
+const roomFirst = asyncHandler(async (req, _res, next) => {
+  await requireRoomById((req as AuthedRequest).user!.id);
+  next();
+});
 
 // eleven_v4 is the expressive default (ElevenLabs' current flagship); keep a small allowlist
 // so a client can't inject an arbitrary model id into the upstream call.
@@ -58,6 +64,7 @@ generateRouter.get(
 
 generateRouter.post(
   '/sound-effect',
+  roomFirst,
   dailyPaidLimit,
   asyncHandler(async (req, res) => {
     requireConfigured();
@@ -82,6 +89,7 @@ generateRouter.post(
 
 generateRouter.post(
   '/tts',
+  roomFirst,
   dailyPaidLimit,
   asyncHandler(async (req, res) => {
     requireConfigured();

@@ -135,8 +135,9 @@ interface Props {
   onNew: () => void;
   onFinish: () => void;
   onCancel: () => void;
-  onUpdate: (i: number, patch: Partial<AcousticZone>) => void;
-  onDelete: (i: number) => void;
+  /** By zone id, not position: a slow ambience upload must land on the zone it was for. */
+  onUpdate: (id: string, patch: Partial<AcousticZone>) => void;
+  onDelete: (id: string) => void;
   onSave: () => void;
 }
 
@@ -232,12 +233,12 @@ export default function ZonePanel({
             <input
               className="input"
               value={z.name}
-              onChange={(e) => onUpdate(i, { name: e.currentTarget.value })}
+              onChange={(e) => onUpdate(z.id, { name: e.currentTarget.value })}
             />
             <select
               className="select"
               value={z.reverb}
-              onChange={(e) => onUpdate(i, { reverb: e.currentTarget.value as ReverbCharacter })}
+              onChange={(e) => onUpdate(z.id, { reverb: e.currentTarget.value as ReverbCharacter })}
             >
               {REVERBS.map((r) => (
                 <option key={r} value={r}>
@@ -254,13 +255,13 @@ export default function ZonePanel({
               max={1}
               step={0.05}
               value={z.wet}
-              onChange={(e) => onUpdate(i, { wet: e.currentTarget.valueAsNumber })}
+              onChange={(e) => onUpdate(z.id, { wet: e.currentTarget.valueAsNumber })}
             />
           </label>
           <AmbiencePicker
             url={z.ambienceUrl}
             clips={clips}
-            onPick={(ambienceUrl) => onUpdate(i, { ambienceUrl })}
+            onPick={(ambienceUrl) => onUpdate(z.id, { ambienceUrl })}
             onUploaded={loadClips}
           />
           {z.ambienceUrl && (
@@ -272,7 +273,7 @@ export default function ZonePanel({
                 max={1}
                 step={0.01}
                 value={z.ambienceVolume ?? DEFAULT_AMBIENCE_VOLUME}
-                onChange={(e) => onUpdate(i, { ambienceVolume: e.currentTarget.valueAsNumber })}
+                onChange={(e) => onUpdate(z.id, { ambienceVolume: e.currentTarget.valueAsNumber })}
               />
             </label>
           )}
@@ -284,7 +285,7 @@ export default function ZonePanel({
             >
               {previewId === z.id ? '■ Stop preview' : '▶ Preview'}
             </button>
-            <ConfirmButton className="btn btn-danger small" onConfirm={() => onDelete(i)}>
+            <ConfirmButton className="btn btn-danger small" onConfirm={() => onDelete(z.id)}>
               Delete zone
             </ConfirmButton>
           </div>

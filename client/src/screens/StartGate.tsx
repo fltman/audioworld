@@ -112,7 +112,7 @@ export function StartGate({ courseId, course: initialCourse, preferSim, onReady,
     setDownloading({ done: 0, total: 0 });
     setError(null);
     try {
-      const meta = await downloadPack(courseId, points, course.zones ?? [], course.publishedAt, course.route, setDownloading);
+      const meta = await downloadPack(course, points, setDownloading);
       setPack(meta);
     } catch {
       setError('Could not download this walk for offline use');

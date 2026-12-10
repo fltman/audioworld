@@ -109,6 +109,8 @@ export default function App() {
     if (t !== 'courses') {
       preview?.dispose();
       setPreview(null);
+      // The zone panel's preview (ambience + test sound) would play on, its stop button hidden.
+      setTool((cur) => (cur === 'zones' ? null : cur));
     }
     setWorkTab(t);
     if (helpRoute) {
@@ -144,6 +146,9 @@ export default function App() {
   const [analytics, setAnalytics] = useState<CourseAnalytics | null>(null);
   const [analyticsLoading, setAnalyticsLoading] = useState(false);
   const [draft, setDraft] = useState<DraftState | null>(null);
+  // Set each render once draftDirty/zonesDirty are known (further down); handlers call it.
+  const confirmDiscardRef = useRef<(scope: 'tools' | 'all') => boolean>(() => true);
+  const confirmDiscard = (scope: 'tools' | 'all') => confirmDiscardRef.current(scope);
   const [tool, setTool] = useState<Tool>(null);
   const [fitToken, setFitToken] = useState(0);
   const [error, setError] = useState<string | null>(null);
@@ -153,11 +158,12 @@ export default function App() {
   const [preview, setPreview] = useState<PreviewEngine | null>(null);
 
   const startPreview = async () => {
+    if (!confirmDiscard('tools')) return;
     const start = points[0] ? anchorOf(points[0]) : { lat: 59.3293, lng: 18.0686 };
     const engine = new PreviewEngine(points, start);
     await engine.start();
     setDraft(null);
-    setTool(null);
+    leaveTools();
     setPreview(engine);
   };
 
@@ -209,7 +215,7 @@ export default function App() {
   // The server dropped our session (password changed in another tab, account suspended).
   useEffect(() => {
     onSignedOut(() => {
-      setUser(null);
+      resetSessionRef.current();
       setAuthNotice('You were signed out — please sign in again.');
     });
     return () => onSignedOut(null);
@@ -256,10 +262,9 @@ export default function App() {
         const mine = user.role === 'admin' ? cs : cs.filter((c) => c.ownerId === user.id);
         const saved = localStorage.getItem(LS_KEY);
         const initial = mine.find((c) => c.id === saved)?.id ?? mine[0]?.id ?? null;
-        if (initial) {
-          setCourseId(initial);
-          void loadPoints(initial);
-        }
+        setCourseId(initial);
+        setPoints([]);
+        if (initial) void loadPoints(initial);
       } catch (e) {
         setError(msg(e));
       }
@@ -276,8 +281,10 @@ export default function App() {
         /* ignore — the guide dropdown just stays empty */
       }
     })();
+    // Keyed on the account, not the object: a username or password change replaces `user`
+    // and must not reload everything (and jump the map) under the author.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [user]);
+  }, [user?.id, user?.role]);
 
   const selectScout = async (id: string) => {
     setScoutId(id || null);
@@ -367,8 +374,15 @@ export default function App() {
   };
 
   const logout = () => {
+    if (!confirmDiscard('all')) return;
+    resetSession();
+  };
+  // Signed out (by choice or by the server): drop everything of the previous account, so
+  // another account signing in on this tab never sees its walk.
+  const resetSession = () => {
     setToken(null);
     setUser(null);
+    leaveTools();
     setWorkTab('courses');
     if (helpRoute) {
       window.history.replaceState(null, '', window.location.pathname + window.location.search);
@@ -380,9 +394,14 @@ export default function App() {
     setPoints([]);
     setDraft(null);
   };
+  const resetSessionRef = useRef(resetSession);
+  resetSessionRef.current = resetSession;
 
-  const selectCourse = (id: string) => {
+  const selectCourse = (id: string, force = false) => {
     if (!id || id === courseId) return;
+    if (!force && !confirmDiscard('all')) return; // the controlled <select> snaps back
+    leaveTools();
+    preview?.dispose();
     setPreview(null);
     setCourseId(id);
     localStorage.setItem(LS_KEY, id);
@@ -394,10 +413,11 @@ export default function App() {
   };
 
   const createCourse = async (name: string, description: string) => {
+    if (!confirmDiscard('all')) return;
     try {
       const c = await api.createCourse({ name, description: description || undefined });
       setCourses((prev) => [...prev, c]);
-      selectCourse(c.id);
+      selectCourse(c.id, true);
     } catch (e) {
       setError(msg(e));
     }
@@ -435,10 +455,11 @@ export default function App() {
   };
 
   const importCourse = async (file: File) => {
+    if (!confirmDiscard('all')) return;
     try {
       const c = await api.importCourse(file);
       setCourses((prev) => [...prev, c]);
-      selectCourse(c.id);
+      selectCourse(c.id, true);
     } catch (e) {
       setError(msg(e));
     }
@@ -509,9 +530,14 @@ export default function App() {
     if (routeDraft && routeDraft.length >= 2) saveRoute(routeDraft);
     setRouteDraft(null);
   };
+  // Optimistic: the next drag builds on this one even before its save returns.
   const routeVertexDrag = (i: number, c: Coordinates) => {
+    const id = courseId;
     const route = currentCourse?.route;
-    if (route) saveRoute(route.map((v, j) => (j === i ? c : v)));
+    if (!id || !route) return;
+    const next = route.map((v, j) => (j === i ? c : v));
+    setCourses((prev) => prev.map((x) => (x.id === id ? { ...x, route: next } : x)));
+    saveRoute(next);
   };
 
   const saveZones = async () => {
@@ -573,6 +599,7 @@ export default function App() {
       setCourses(cs);
       if (courseId && !cs.some((c) => c.id === courseId)) {
         setDraft(null);
+        leaveTools();
         const next = editableOf(cs)[0]?.id ?? null;
         setCourseId(next);
         setPoints([]);
@@ -609,6 +636,7 @@ export default function App() {
       const remaining = courses.filter((c) => c.id !== id);
       setCourses(remaining);
       setDraft(null);
+      leaveTools();
       const next = editableOf(remaining)[0]?.id ?? null;
       setCourseId(next);
       if (next) {
@@ -638,6 +666,7 @@ export default function App() {
 
   const pickType = (t: PointType) => {
     if (!courseId) return;
+    if (!confirmDiscard('tools')) return;
     setFormError(null);
     leaveTools();
     setDraft(freshDraft(t, courseId));
@@ -647,6 +676,7 @@ export default function App() {
   // point and running a tool are mutually exclusive, so switching clears the other.
   const pickTool = (t: Exclude<Tool, null>) => {
     const next = tool === t ? null : t;
+    if (!confirmDiscard('tools')) return;
     setDraft(null);
     setFormError(null);
     if (next !== 'zones') setZoneDraft(null);
@@ -782,9 +812,21 @@ export default function App() {
   const editPoint = (id: string) => {
     const p = points.find((x) => x.id === id);
     if (!p) return;
+    if (draft?.editingId === id) return; // already open: keep what's typed
+    if (!confirmDiscard('tools')) return;
     setFormError(null);
     leaveTools();
     setDraft(pointToDraft(p));
+  };
+
+  // Re-read one walk after a change the server stamps on it (a point deleted), so the
+  // publish pill notices there is something new to publish.
+  const refreshCourse = (id: string | null) => {
+    if (!id) return;
+    api
+      .getCourse(id)
+      .then((c) => setCourses((prev) => prev.map((x) => (x.id === c.id ? c : x))))
+      .catch(() => {});
   };
 
   const deletePoint = async (id: string) => {
@@ -792,6 +834,7 @@ export default function App() {
       await api.deletePoint(id);
       setPoints((prev) => prev.filter((p) => p.id !== id));
       setDraft((d) => (d?.editingId === id ? null : d));
+      refreshCourse(courseIdRef.current);
     } catch (e) {
       setError(msg(e));
     }
@@ -850,6 +893,7 @@ export default function App() {
       const gone = new Set(ids.filter((_, i) => results[i]!.status === 'fulfilled'));
       setPoints((prev) => prev.filter((p) => !gone.has(p.id)));
       setSelectedIds((prev) => prev.filter((id) => !gone.has(id)));
+      if (gone.size) refreshCourse(courseIdRef.current);
       const failed = results.find((r): r is PromiseRejectedResult => r.status === 'rejected');
       if (failed) throw failed.reason;
     } catch (e) {
@@ -919,6 +963,7 @@ export default function App() {
       return;
     }
     const absorbed = draft.absorbedIds;
+    const uid = draft.uid;
     setSaving(true);
     setFormError(null);
     try {
@@ -943,9 +988,11 @@ export default function App() {
           `Saved, but ${failed.size} folded-in point${failed.size === 1 ? '' : 's'} could not be removed — delete ${failed.size === 1 ? 'it' : 'them'} by hand, or ${failed.size === 1 ? 'its' : 'their'} sound plays twice.`,
         );
       }
-      setDraft(null);
+      // Only close the form this save came from: the author may have opened another point.
+      setDraft((d) => (d?.uid === uid ? null : d));
+      if (absorbed.length) refreshCourse(courseIdRef.current);
     } catch (e) {
-      setFormError(msg(e));
+      if (draftUidRef.current === uid) setFormError(msg(e));
     } finally {
       setSaving(false);
     }
@@ -976,6 +1023,33 @@ export default function App() {
     () => JSON.stringify(zones) !== JSON.stringify(currentCourse?.zones ?? []),
     [zones, currentCourse]
   );
+  // Whether the open point form differs from how it was opened: snapshot each draft (by
+  // its uid) the first time it renders.
+  const draftOrigin = useRef<{ uid: string; snap: string } | null>(null);
+  const draftUidRef = useRef<string | null>(null);
+  draftUidRef.current = draft?.uid ?? null;
+  const snapDraft = (d: DraftState) => JSON.stringify({ ...d, uid: undefined, drawingPath: undefined });
+  if (draft && draftOrigin.current?.uid !== draft.uid) draftOrigin.current = { uid: draft.uid, snap: snapDraft(draft) };
+  const draftDirty = !!draft && snapDraft(draft) !== draftOrigin.current?.snap;
+  // Ask before throwing away unsaved work. 'tools' = what opening another point or tool
+  // drops (the open point, a route/zone being traced); 'all' adds zone edits (another walk).
+  confirmDiscardRef.current = (scope) => {
+    const lost: string[] = [];
+    if (draftDirty) lost.push('the open point');
+    if ((routeDraft?.length ?? 0) > 0) lost.push('the route you are drawing');
+    if ((zoneDraft?.length ?? 0) > 0) lost.push('the zone you are drawing');
+    if (scope === 'all' && zonesDirty) lost.push('unsaved zone changes');
+    return lost.length === 0 || window.confirm(`Discard ${lost.join(', ')}?`);
+  };
+  useEffect(() => {
+    if (!draftDirty && !zonesDirty) return;
+    const h = (e: BeforeUnloadEvent) => {
+      e.preventDefault();
+      e.returnValue = '';
+    };
+    window.addEventListener('beforeunload', h);
+    return () => window.removeEventListener('beforeunload', h);
+  }, [draftDirty, zonesDirty]);
 
   if (!authReady) {
     return (
@@ -1131,7 +1205,7 @@ export default function App() {
       <div className="workspace">
         {workTab === 'account' ? (
           <div className={`workspace-panel${helpOpen ? ' is-hidden' : ''}`}>
-            <AccountPanel onUser={setUser} onDeleted={logout} />
+            <AccountPanel onUser={setUser} onDeleted={resetSession} />
           </div>
         ) : workTab === 'users' && user.role === 'admin' ? (
           <div className={`workspace-panel${helpOpen ? ' is-hidden' : ''}`}>
@@ -1164,6 +1238,7 @@ export default function App() {
                       coursePath={coursePath(currentCourse)}
                       publishedAt={publishedAt}
                       dirty={dirty}
+                      unsaved={draftDirty || zonesDirty}
                       issues={flightIssues}
                       publishing={publishing}
                       onPublish={publishCourse}
@@ -1350,10 +1425,10 @@ export default function App() {
                     onNew={() => setZoneDraft([])}
                     onFinish={finishZone}
                     onCancel={() => setZoneDraft(null)}
-                    onUpdate={(i, patch) =>
-                      setZones((z) => z.map((zz, idx) => (idx === i ? { ...zz, ...patch } : zz)))
+                    onUpdate={(id, patch) =>
+                      setZones((z) => z.map((zz) => (zz.id === id ? { ...zz, ...patch } : zz)))
                     }
-                    onDelete={(i) => setZones((z) => z.filter((_, idx) => idx !== i))}
+                    onDelete={(id) => setZones((z) => z.filter((zz) => zz.id !== id))}
                     onSave={saveZones}
                   />
                 ) : tool === 'discover' ? (

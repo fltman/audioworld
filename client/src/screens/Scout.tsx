@@ -107,7 +107,18 @@ export function Scout({ onExit }: ScoutProps) {
   };
   // Leaving scout mode mid-recording must not leave the mic on.
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  useEffect(() => discardRecording, []);
+  const dictationRef = useRef<{ stop: () => void } | null>(null);
+  useEffect(
+    () => () => {
+      discardRecording();
+      try {
+        dictationRef.current?.stop();
+      } catch {
+        /* already stopped */
+      }
+    },
+    []
+  );
 
   const loadSets = useCallback(async () => {
     try {
@@ -144,7 +155,10 @@ export function Scout({ onExit }: ScoutProps) {
       (err) => setGeoError(err.message || 'Location unavailable')
     );
     return () => watch.stop();
-  }, [active]);
+    // Keyed on the set, not the object: saving a waypoint replaces `active`, and restarting
+    // the location watch each time would make iOS hunt for a fresh fix.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [active?.id]);
 
   const handleLogin = async () => {
     setAuthBusy(true);
@@ -222,6 +236,7 @@ export function Scout({ onExit }: ScoutProps) {
     rec.onend = () => setDictating(false);
     rec.onerror = () => setDictating(false);
     setDictating(true);
+    dictationRef.current = rec;
     rec.start();
   };
 

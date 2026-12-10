@@ -326,7 +326,8 @@ export default function AssistantPanel({ courseId, guides, hidden, onChanged, co
 
   const send = (text: string) => {
     const t = text.trim();
-    if (!t || busy) return;
+    // Not while the chats are still loading: opening the latest one would abort this turn.
+    if (!t || busy || loading) return;
     following.current = true; // you just wrote: show it, and the reply
     setMessages((m) => [...m, { role: 'user', content: t }]);
     setInput('');
@@ -591,7 +592,7 @@ export default function AssistantPanel({ courseId, guides, hidden, onChanged, co
               Stop
             </button>
           ) : (
-            <button type="submit" className="btn btn-accent small" disabled={!input.trim()}>
+            <button type="submit" className="btn btn-accent small" disabled={!input.trim() || loading}>
               Send
             </button>
           )}

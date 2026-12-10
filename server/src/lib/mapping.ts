@@ -196,7 +196,7 @@ export function pointInputToColumns(input: unknown, courseId: string): PointColu
 
   let audioTags: string[] | null = null;
   if (Array.isArray(audio.tags)) {
-    audioTags = audio.tags.map((t) => String(t));
+    audioTags = audio.tags.slice(0, 50).map((t) => String(t).slice(0, 60));
   } else if (audio.tags != null) {
     throw new ValidationError('audio.tags must be an array of strings');
   }
@@ -215,6 +215,11 @@ export function pointInputToColumns(input: unknown, courseId: string): PointColu
   let startAt: Date | null = null;
   if (sync === 'global') {
     startAt = body.startAt != null ? new Date(num(body.startAt, 'startAt')) : new Date();
+    // Year 2000 to 2200: anything else is a garbled anchor (and Postgres rejects huge ones).
+    const ms = startAt.getTime();
+    if (!Number.isFinite(ms) || ms < 946_684_800_000 || ms > 7_258_118_400_000) {
+      throw new ValidationError('startAt is not a valid time');
+    }
   }
 
   // Story flags apply to every type, so they live alongside the geometry in `config`
@@ -233,19 +238,24 @@ export function pointInputToColumns(input: unknown, courseId: string): PointColu
     if (next.length) config.next = next;
   }
   if (typeof body.flagGroup === 'string' && body.flagGroup.trim()) {
-    config.flagGroup = body.flagGroup.trim();
+    config.flagGroup = body.flagGroup.trim().slice(0, 60);
   }
   const variants = parseVariants(audio.variants);
   if (variants) config.audioVariants = variants;
+  // Every point is loaded whole on each course read, publish and assistant turn: keep one
+  // point from carrying megabytes (the request limit alone allows 4 MB a point).
+  if (JSON.stringify(config).length > MAX_POINT_CONFIG_CHARS) {
+    throw new ValidationError('This point holds too much data (shorten its path or stops)');
+  }
 
   return {
     course_id: courseId,
-    name: body.name,
+    name: body.name.slice(0, 200),
     type: pointType,
     audio_kind: audio.kind,
     audio_url: audioUrl,
-    audio_title: typeof audio.title === 'string' ? audio.title : null,
-    audio_description: typeof audio.description === 'string' ? audio.description : null,
+    audio_title: typeof audio.title === 'string' ? audio.title.slice(0, 300) : null,
+    audio_description: typeof audio.description === 'string' ? audio.description.slice(0, 20_000) : null,
     audio_tags: audioTags,
     volume,
     playback: normalizePlayback(body.playback),
@@ -360,10 +370,14 @@ function followMode(value: unknown): FollowMode {
 }
 
 /** Normalize a story-flag list: trimmed non-empty strings, or undefined if none. */
+const MAX_PATH_VERTICES = 5000;
+const MAX_POINT_CONFIG_CHARS = 512 * 1024;
+
 function flagList(value: unknown, field: string): string[] | undefined {
   if (value == null) return undefined;
   if (!Array.isArray(value)) throw new ValidationError(`"${field}" must be an array of strings`);
-  const flags = value.map((f) => String(f).trim()).filter((f) => f.length > 0);
+  if (value.length > 50) throw new ValidationError(`"${field}" can have at most 50 flags`);
+  const flags = value.map((f) => String(f).trim().slice(0, 60)).filter((f) => f.length > 0);
   return flags.length > 0 ? flags : undefined;
 }
 
@@ -420,6 +434,9 @@ function coord(value: unknown, field: string): Coordinates {
 function coordArray(value: unknown, field: string): Coordinates[] {
   if (!Array.isArray(value) || value.length < 2) {
     throw new ValidationError(`"${field}" must be an array of at least 2 coordinates`);
+  }
+  if (value.length > MAX_PATH_VERTICES) {
+    throw new ValidationError(`"${field}" can have at most ${MAX_PATH_VERTICES} corners`);
   }
   return value.map((c, i) => coord(c, `${field}[${i}]`));
 }

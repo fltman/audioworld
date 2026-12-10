@@ -25,7 +25,7 @@ import {
   secondsUntilAtStart,
   zoneAt,
 } from '@audioworld/shared';
-import { absoluteAudioUrl, syncServerTime } from '../api';
+import { absoluteAudioUrl, trySyncServerTime } from '../api';
 import {
   AudioEngine,
   isTextEntryTarget,
@@ -360,10 +360,9 @@ export class ExperienceEngine {
 
     // Sync to the server clock so global/shared points are timed identically on
     // every device. Non-blocking: global points use the device clock until this
-    // resolves (a fraction of a second), then snap into shared sync.
-    void syncServerTime().then((offset) => {
-      this.serverOffset = offset;
-    });
+    // resolves (a fraction of a second), then snap into shared sync. Started in a
+    // dead zone, it retries until a sample gets through.
+    this.syncClock();
 
     if (this.sim) {
       this.initSim();
@@ -392,8 +391,11 @@ export class ExperienceEngine {
             return;
           }
           if (this.userLive && this.prevFix) {
-            // Cap dt so a run of held rejects can't keep loosening the speed bound.
-            const dt = Math.min(MAX_FIX_GAP_SEC, Math.max(0.25, (now - this.prevFix.t) / 1000));
+            // Cap dt so a run of held rejects can't keep loosening the speed bound — but
+            // only then: after a real pause in fixes (screen locked, standing still) the
+            // full elapsed time counts, or the first genuine move reads as a jump.
+            const elapsed = Math.max(0.25, (now - this.prevFix.t) / 1000);
+            const dt = this.rejectStreak > 0 ? Math.min(MAX_FIX_GAP_SEC, elapsed) : elapsed;
             const dist = calculateDistance(this.prevFix.coords, fix.coords);
             const implied = dist / dt;
             // A move inside the two fixes' error circles isn't a jump: it's usually a sharper
@@ -482,6 +484,24 @@ export class ExperienceEngine {
   }
 
   private wakeLock: WakeLockSentinel | null = null;
+  private clockTimer: number | null = null;
+  private clockSynced = false;
+
+  private syncClock(): void {
+    if (this.clockSynced || this.clockTimer !== null) return;
+    void trySyncServerTime().then((offset) => {
+      if (!this.audio) return; // disposed
+      if (offset != null) {
+        this.serverOffset = offset;
+        this.clockSynced = true;
+        return;
+      }
+      this.clockTimer = window.setTimeout(() => {
+        this.clockTimer = null;
+        this.syncClock();
+      }, 30_000);
+    });
+  }
   /**
    * Keep the screen on during a live walk. Once the phone locks, mobile browsers stop
    * delivering location to the page, so nothing further would trigger until it's unlocked.
@@ -959,6 +979,11 @@ export class ExperienceEngine {
   }
 
   dispose(): void {
+    // Keep the finished list for the resume snapshot: Experience persists on unmount,
+    // which runs after this has torn the audio engine down.
+    if (this.audio) this.resumeFinished = this.audio.finishedSourceIds();
+    if (this.clockTimer !== null) window.clearTimeout(this.clockTimer);
+    this.clockTimer = null;
     for (const [target, type, fn] of this.wakeListeners) target.removeEventListener(type, fn);
     this.wakeListeners = [];
     void this.wakeLock?.release().catch(() => {});

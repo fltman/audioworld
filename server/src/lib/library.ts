@@ -1,10 +1,10 @@
 import { randomUUID } from 'node:crypto';
-import { writeFileSync } from 'node:fs';
+import { unlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import sharp from 'sharp';
 import type { ClipKind, UploadResult } from '@audioworld/shared';
 import { UPLOAD_DIR } from '../env';
-import { claim, setMeta } from '../models/upload';
+import { claim, deleteMeta, setMeta } from '../models/upload';
 import { ElevenError } from './eleven';
 import { assertRoomById } from './storage';
 
@@ -26,6 +26,19 @@ export async function saveImage(bytes: Buffer, ownerId: string): Promise<UploadR
   try {
     writeFileSync(join(UPLOAD_DIR, filename), webp);
     await claim(filename, ownerId);
+  } catch (e) {
+    // Don't leave an ownerless file behind (nobody but an admin could delete it).
+    try {
+      unlinkSync(join(UPLOAD_DIR, filename));
+    } catch {
+      /* never written */
+    }
+    try {
+      await deleteMeta(filename);
+    } catch {
+      /* no row */
+    }
+    throw e;
   } finally {
     release();
   }
@@ -48,6 +61,19 @@ export async function saveToLibrary(
     writeFileSync(join(UPLOAD_DIR, filename), bytes);
     await setMeta(filename, description.slice(0, 200), kind);
     await claim(filename, ownerId);
+  } catch (e) {
+    // Don't leave an ownerless file behind (nobody but an admin could delete it).
+    try {
+      unlinkSync(join(UPLOAD_DIR, filename));
+    } catch {
+      /* never written */
+    }
+    try {
+      await deleteMeta(filename);
+    } catch {
+      /* no row */
+    }
+    throw e;
   } finally {
     release();
   }

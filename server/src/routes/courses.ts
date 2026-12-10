@@ -447,7 +447,7 @@ coursesRouter.post(
           })
         )
       )
-    );
+    ).catch((e: unknown) => console.error('[mail] report alert failed:', e));
     res.status(201).json({ success: true, data: { received: true } });
   })
 );

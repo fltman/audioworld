@@ -12,6 +12,8 @@ interface Props {
   coursePath?: string | null;
   publishedAt: string | null;
   dirty: boolean;
+  /** Unsaved point or zone edits in the editor: publishing would leave them out. */
+  unsaved?: boolean;
   issues: FlightIssue[];
   publishing: boolean;
   onPublish: () => void;
@@ -29,6 +31,7 @@ export default function PublishBar({
   coursePath,
   publishedAt,
   dirty,
+  unsaved = false,
   issues,
   publishing,
   onPublish,
@@ -83,8 +86,14 @@ export default function PublishBar({
             type="button"
             className="btn btn-accent"
             onClick={onPublish}
-            disabled={publishing || blocked || (!dirty && !!publishedAt)}
-            title={blocked ? 'Fix the flight-check errors first' : undefined}
+            disabled={publishing || blocked || unsaved || (!dirty && !!publishedAt)}
+            title={
+              blocked
+                ? 'Fix the flight-check errors first'
+                : unsaved
+                  ? 'Save your point or zone changes first — publishing uses what is saved'
+                  : undefined
+            }
           >
             {publishing ? 'Publishing…' : publishedAt ? 'Publish changes' : 'Publish'}
           </button>

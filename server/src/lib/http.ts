@@ -30,6 +30,13 @@ export function errorHandler(
     return;
   }
 
+  // Out-of-range date/time or number (22007/22008/22003): bad input, not a server fault.
+  const code = (err as { code?: unknown })?.code;
+  if (code === '22007' || code === '22008' || code === '22003') {
+    res.status(400).json({ success: false, error: 'Invalid input' });
+    return;
+  }
+
   const status =
     typeof (err as { status?: unknown })?.status === 'number'
       ? (err as { status: number }).status

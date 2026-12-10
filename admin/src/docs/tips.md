@@ -28,7 +28,7 @@
 - Riktningen hörs bara i hörlurar – i högtalare blir allt platt. Startsidan påminner besökaren.
 - Kompassen kalibreras ibland dåligt. Uppmana gärna besökarna att vifta med telefonen i en åtta om riktningarna känns fel.
 - Plats och kompass kräver en säker anslutning (https). Den publicerade länken har det alltid; egna testmiljöer behöver det också.
-- **↓ Save for offline** på startsidan laddar ner karta och ljud i förväg – bra där mobiltäckningen är dålig.
+- **↓ Save for offline** på startsidan laddar ner karta och ljud i förväg – bra där mobiltäckningen är dålig. Själva appen och rundans länk sparas också, så rundan går att öppna helt utan täckning.
 
 ## Testa i fält {#falt}
 

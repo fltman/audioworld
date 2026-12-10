@@ -116,7 +116,8 @@ export const deleteWaypoint = (id: string, wpId: string) =>
 export function uploadVoiceNote(file: File): Promise<UploadResult> {
   const form = new FormData();
   form.append('file', file);
-  return authed<UploadResult>('/api/upload', { method: 'POST', body: form });
+  // Private: a field note is the author's own, not a clip for the shared library.
+  return authed<UploadResult>('/api/upload?private=1', { method: 'POST', body: form });
 }
 
 /** Upload a POI photo (author-authenticated). */
@@ -166,11 +167,19 @@ export function absoluteAudioUrl(url: string): string {
  * Returns 0 if the endpoint is unavailable (falls back to the device clock).
  */
 export async function syncServerTime(samples = 3): Promise<number> {
+  return (await trySyncServerTime(samples)) ?? 0;
+}
+
+/** Like syncServerTime, but null when no sample got through (so the caller can retry).
+ *  Each sample gives up after a few seconds: a late answer would carry a wrong offset. */
+export async function trySyncServerTime(samples = 3): Promise<number | null> {
   let best: { offset: number; rtt: number } | null = null;
   for (let i = 0; i < samples; i++) {
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), 3000);
     try {
       const t0 = Date.now();
-      const res = await fetch(`${API_URL}/api/time`);
+      const res = await fetch(`${API_URL}/api/time`, { signal: ctrl.signal, cache: 'no-store' });
       const { now } = (await res.json()) as { now: number };
       const t1 = Date.now();
       const rtt = t1 - t0;
@@ -179,7 +188,9 @@ export async function syncServerTime(samples = 3): Promise<number> {
       if (!best || rtt < best.rtt) best = { offset, rtt };
     } catch {
       /* ignore; try the next sample */
+    } finally {
+      clearTimeout(timer);
     }
   }
-  return best ? best.offset : 0;
+  return best ? best.offset : null;
 }

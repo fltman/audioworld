@@ -259,9 +259,20 @@ authRouter.post(
 // Ask for a password reset link. Always the same answer, so it can't be used to find out
 // which emails have accounts.
 const forgotLimiter = rateLimit({ windowMs: 60 * 60_000, max: 5 });
+// Per address too, so one inbox can't be flooded with reset mails from many IPs. Keyed on
+// the typed address whether or not it has an account, so a 429 reveals nothing.
+const forgotPerEmail = rateLimit({
+  windowMs: 60 * 60_000,
+  max: 3,
+  key: (req) => {
+    const e = (req.body as { email?: unknown } | undefined)?.email;
+    return `email:${typeof e === 'string' ? e.trim().toLowerCase() : ''}`;
+  },
+});
 authRouter.post(
   '/forgot',
   forgotLimiter,
+  forgotPerEmail,
   asyncHandler(async (req, res) => {
     const email = typeof (req.body as { email?: unknown })?.email === 'string' ? (req.body as { email: string }).email.trim() : '';
     if (!email.includes('@')) throw new ValidationError('A valid email is required');

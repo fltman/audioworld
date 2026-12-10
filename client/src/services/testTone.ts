@@ -43,7 +43,14 @@ export function playTestTone(): Promise<void> {
       }
       tail.connect(ctx.destination);
 
+      // A context that never starts (iOS call or Siri interruption) never ends the tone:
+      // give up after its length so the button doesn't stay on "Playing…".
+      const guard = setTimeout(() => {
+        void ctx.close().catch(() => {});
+        resolve();
+      }, (dur + 1) * 1000);
       osc.onended = () => {
+        clearTimeout(guard);
         void ctx.close().catch(() => {});
         resolve();
       };
