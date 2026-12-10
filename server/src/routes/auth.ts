@@ -71,19 +71,21 @@ authRouter.post(
     const code = typeof b.inviteCode === 'string' ? b.inviteCode : '';
     if (!code.trim()) throw new ValidationError('An invite code is required');
     if (b.acceptTerms !== true) throw new ValidationError('Please accept the terms of use');
-    if (await Users.findByEmailWithHash(email)) {
-      throw new ValidationError('An account with that email already exists');
-    }
-    if ((await Users.usernameInUse(username)) || (await Users.clashesWithLegacySlug(username))) {
-      throw Users.usernameTaken();
-    }
     const hash = await hashPassword(password);
     const client = await pool.connect();
     let user;
     try {
       await client.query('BEGIN');
+      // The invite first: whether an email or username is taken is only told to someone holding
+      // a valid code (a failed sign-up rolls the use back), so the form can't probe for accounts.
       if (!(await consumeInvite(client, code))) {
         throw new ValidationError('That invite code is not valid (used up, expired or mistyped)');
+      }
+      if (await Users.findByEmailWithHash(email)) {
+        throw new ValidationError('An account with that email already exists');
+      }
+      if ((await Users.usernameInUse(username)) || (await Users.clashesWithLegacySlug(username))) {
+        throw Users.usernameTaken();
       }
       user = await Users.createUser(email, hash, 'superuser', username, true, client);
       await client.query('COMMIT');
@@ -97,7 +99,9 @@ authRouter.post(
     } finally {
       client.release();
     }
-    void sendVerification(user.id, user.email, user.username);
+    void sendVerification(user.id, user.email, user.username).catch((e) =>
+      console.error('[mail] verification not sent:', e instanceof Error ? e.message : e)
+    );
     res.status(201).json({ success: true, data: { token: signToken(user), user } });
   })
 );
@@ -262,9 +266,9 @@ authRouter.post(
     const email = typeof (req.body as { email?: unknown })?.email === 'string' ? (req.body as { email: string }).email.trim() : '';
     if (!email.includes('@')) throw new ValidationError('A valid email is required');
     const row = await Users.findByEmailWithHash(email);
+    // Not awaited, so an existing account doesn't answer measurably slower than a missing one.
     if (row && !row.disabled_at) {
-      const token = await issueToken(row.id, 'reset');
-      void sendMail({
+      void issueToken(row.id, 'reset').then((token) => sendMail({
         to: row.email,
         subject: 'Reset your AudioWorld password',
         text: [
@@ -275,7 +279,7 @@ authRouter.post(
           '',
           'The link works for one hour. If you did not ask for this, ignore this email — your password stays the same.',
         ].join('\n'),
-      });
+      })).catch((e) => console.error('[mail] reset not sent:', e instanceof Error ? e.message : e));
     }
     res.json({
       success: true,
@@ -294,8 +298,10 @@ authRouter.post(
     if (password.length < MIN_PASSWORD) throw new ValidationError(`Password must be at least ${MIN_PASSWORD} characters`);
     const userId = await consumeToken(String(b.token ?? ''), 'reset');
     if (!userId) throw new ValidationError('That reset link has expired or was already used. Ask for a new one.');
+    const target = await Users.findById(userId);
+    if (!target || target.disabledAt) throw new ValidationError('This account cannot be used.');
     const user = await Users.changePassword(userId, await hashPassword(password));
-    if (!user || user.disabledAt) throw new ValidationError('This account cannot be used.');
+    if (!user) throw new ValidationError('This account cannot be used.');
     // Clicking the link proves the address too.
     const verified = (await Users.markEmailVerified(userId)) ?? user;
     forgetUser(userId);

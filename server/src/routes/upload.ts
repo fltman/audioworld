@@ -225,9 +225,14 @@ uploadRouter.post('/', (req, res) => {
     };
     const file = req.file;
     const user = (req as AuthedRequest).user!;
+    let release = () => {};
     assertRoom(user, file.size)
-      .then(() => claim(file.filename, user.id))
+      .then((r) => {
+        release = r;
+        return claim(file.filename, user.id);
+      })
       .then(() => res.status(201).json({ success: true, data }))
+      .finally(() => release())
       .catch((e: unknown) => {
         // Over the author's storage cap (or a failed claim): don't keep the file.
         try {
@@ -261,9 +266,14 @@ uploadRouter.post('/image', (req, res) => {
     };
     const file = req.file;
     const user = (req as AuthedRequest).user!;
+    let release = () => {};
     assertRoom(user, file.size)
-      .then(() => claim(file.filename, user.id))
+      .then((r) => {
+        release = r;
+        return claim(file.filename, user.id);
+      })
       .then(() => res.status(201).json({ success: true, data }))
+      .finally(() => release())
       .catch((e: unknown) => {
         // Over the author's storage cap (or a failed claim): don't keep the file.
         try {

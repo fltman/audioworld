@@ -195,7 +195,7 @@ function DeleteSection({ isAdmin, onDeleted }: { isAdmin: boolean; onDeleted: ()
       <p className="muted">
         Deletes your account, all your walks (published ones disappear for listeners), your guides, scouting sets,
         API keys and the files you added. This cannot be undone.
-        {isAdmin && ' As the only admin you must make someone else admin first.'}
+        {isAdmin && ' If you are the only admin, make someone else admin first.'}
       </p>
       <div className="field-row">
         <input
@@ -290,7 +290,7 @@ export default function AccountPanel({ onUser, onDeleted }: { onUser: (u: User) 
             {nameChanged && problem
               ? problem
               : nameChanged
-                ? 'Your walks move to the new address — links you have already shared will stop working.'
+                ? 'Your walks move to the new address — links with your current username will stop working (nobody else can take it). Short links from before usernames keep working.'
                 : `Your walks are shared at ${host}/${info.user.username ?? '…'}/<walk>.`}
           </span>
           {nameError && <div className="error">{nameError}</div>}

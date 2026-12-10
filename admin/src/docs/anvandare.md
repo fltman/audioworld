@@ -46,6 +46,11 @@ Anmälningarna listas under **Reports** på fliken Users, öppna först:
 
 ## Stänga av ett konto {#stang-av}
 
+Kontrollerna nedan (och **Site AI keys** och lagringsrutan) finns bara på kort för konton som inte är admin. Vill du stänga av eller radera en annan admin ändrar du först hens roll. Den sista admin kan aldrig tas bort eller degraderas.
+
+Tar en admin ner någon annans runda (**Unpublish**) låses den: författaren kan inte publicera den igen själv, bara en admin kan det.
+
+
 **Suspend** stänger av kontot: personen kan inte logga in, och hens publicerade rundor försvinner för besökarna. Rundorna finns kvar och kommer tillbaka med **Restore**.
 
 Vill du bara ta ner en enskild runda öppnar du den och klickar **Unpublish** i publiceringsraden.

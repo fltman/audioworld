@@ -3,10 +3,12 @@ import type { User } from '@audioworld/shared';
 import { api } from '../api';
 
 /** Shown to authors who haven't confirmed their email yet (they can build, not publish). */
-export default function VerifyBanner({ user, notice, onDismissNotice }: {
+export default function VerifyBanner({ user, notice, onDismissNotice, onUser }: {
   user: User;
   notice: string | null;
   onDismissNotice: () => void;
+  /** Called with a fresh user when it turns out the address was confirmed (e.g. in another tab). */
+  onUser?: (u: User) => void;
 }) {
   const [state, setState] = useState<'idle' | 'sending' | 'sent' | 'failed'>('idle');
   if (notice) {
@@ -24,7 +26,12 @@ export default function VerifyBanner({ user, notice, onDismissNotice }: {
     setState('sending');
     try {
       const r = await api.resendVerification();
-      setState(r.sent || r.verified ? 'sent' : 'failed');
+      if (r.verified) {
+        // Confirmed meanwhile (another tab): refresh, and the bar goes away.
+        onUser?.(await api.me());
+        return;
+      }
+      setState(r.sent ? 'sent' : 'failed');
     } catch {
       setState('failed');
     }

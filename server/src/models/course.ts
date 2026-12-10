@@ -130,8 +130,13 @@ const withOwner = (sql: string) =>
    FROM c LEFT JOIN users u ON u.id = c.owner_id`;
 
 /** Take a course off the air: listeners can no longer open it (the author keeps the draft). */
-export async function unpublish(id: string): Promise<Course | null> {
-  const { rows } = await pool.query<CourseRow>(withOwner('UPDATE courses SET published = NULL WHERE id = $1 RETURNING *'), [id]);
+export async function unpublish(id: string, moderated = false): Promise<Course | null> {
+  const { rows } = await pool.query<CourseRow>(
+    withOwner(
+      'UPDATE courses SET published = NULL, moderated_at = CASE WHEN $2 THEN now() ELSE moderated_at END WHERE id = $1 RETURNING *'
+    ),
+    [id, moderated]
+  );
   return rows[0] ? rowToCourse(rows[0]) : null;
 }
 
@@ -140,7 +145,8 @@ export async function publish(id: string, snapshot: PublishedSnapshot): Promise<
   // Publishing is not a content edit — leave updated_at alone so a freshly published
   // course reads as "no unpublished changes" (publishedAt >= updatedAt).
   const { rows } = await pool.query<CourseRow>(
-    withOwner('UPDATE courses SET published = $1 WHERE id = $2 RETURNING *'),
+    // Only an admin gets this far on a moderated walk (see the route): publishing clears the lock.
+    withOwner('UPDATE courses SET published = $1, moderated_at = NULL WHERE id = $2 RETURNING *'),
     [JSON.stringify(snapshot), id]
   );
   return rows[0] ? rowToCourse(rows[0]) : null;
@@ -360,6 +366,19 @@ export async function updateCourse(
 }
 
 export async function removeCourse(id: string): Promise<boolean> {
-  const { rowCount } = await pool.query('DELETE FROM courses WHERE id = $1', [id]);
-  return (rowCount ?? 0) > 0;
+  const { rows } = await pool.query<{ legacy_slug: string | null }>(
+    'DELETE FROM courses WHERE id = $1 RETURNING legacy_slug',
+    [id]
+  );
+  // An old `/<slug>` link must not become someone's author page once its walk is gone.
+  if (rows[0]?.legacy_slug) {
+    await pool.query('INSERT INTO retired_usernames (username) VALUES ($1) ON CONFLICT DO NOTHING', [rows[0].legacy_slug]);
+  }
+  return rows.length > 0;
+}
+
+/** Whether an admin took this walk down (its author may not publish it again). */
+export async function isModerated(id: string): Promise<boolean> {
+  const { rows } = await pool.query('SELECT 1 FROM courses WHERE id = $1 AND moderated_at IS NOT NULL', [id]);
+  return rows.length > 0;
 }

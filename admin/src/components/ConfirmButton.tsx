@@ -44,6 +44,7 @@ export default function ConfirmButton({
       <button
         type="button"
         className={className}
+        disabled={disabled}
         onClick={() => {
           setArmed(false);
           onConfirm();

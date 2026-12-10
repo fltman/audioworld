@@ -47,18 +47,42 @@ export class StorageFullError extends Error {
   }
 }
 
-/** Throw StorageFullError if adding `extraBytes` would take `user` over their cap. */
-export async function assertRoom(user: AuthUser, extraBytes: number): Promise<void> {
+/** Bytes being written for each author right now (checked, not yet claimed): parallel
+ *  uploads would otherwise each see the same usage and all squeeze past the cap. */
+const pending = new Map<string, number>();
+const NOOP = () => {};
+
+/**
+ * Reserve room for `extraBytes` or throw StorageFullError if it would take `user` over their
+ * cap. Returns a release function: call it once the file is claimed (or given up).
+ */
+export async function assertRoom(user: AuthUser, extraBytes: number): Promise<() => void> {
   const quota = await quotaBytes(user);
-  if (quota == null) return;
-  if ((await usedBytes(user.id)) + extraBytes > quota) throw new StorageFullError(quota);
+  if (quota == null) return NOOP;
+  // Reserve before awaiting, so a parallel request already counts this one.
+  pending.set(user.id, (pending.get(user.id) ?? 0) + extraBytes);
+  let released = false;
+  const release = () => {
+    if (released) return;
+    released = true;
+    const left = (pending.get(user.id) ?? 0) - extraBytes;
+    if (left > 0) pending.set(user.id, left);
+    else pending.delete(user.id);
+  };
+  try {
+    if ((await usedBytes(user.id)) + (pending.get(user.id) ?? 0) > quota) throw new StorageFullError(quota);
+  } catch (e) {
+    release();
+    throw e;
+  }
+  return release;
 }
 
 /** assertRoom for a user known only by id (generated files saved on their behalf). */
-export async function assertRoomById(userId: string, extraBytes: number): Promise<void> {
+export async function assertRoomById(userId: string, extraBytes: number): Promise<() => void> {
   const { rows } = await pool.query<{ id: string; email: string; role: AuthUser['role'] }>(
     'SELECT id, email, role FROM users WHERE id = $1',
     [userId]
   );
-  if (rows[0]) await assertRoom(rows[0], extraBytes);
+  return rows[0] ? assertRoom(rows[0], extraBytes) : NOOP;
 }

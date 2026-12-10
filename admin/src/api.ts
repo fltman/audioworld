@@ -41,6 +41,12 @@ export function getToken(): string | null {
   return authToken;
 }
 
+/** Called when the server no longer accepts our session (password changed elsewhere, suspended). */
+let signedOutHandler: (() => void) | null = null;
+export function onSignedOut(handler: (() => void) | null): void {
+  signedOutHandler = handler;
+}
+
 /**
  * Fetch a plain-text summary for an OSM `wikipedia` tag ("lang:Title", e.g. "sv:Järnpojke")
  * straight from the Wikimedia REST API (CORS-enabled). Returns null if there's nothing usable.
@@ -94,10 +100,24 @@ export class ApiError extends Error {
 }
 
 /** Perform a request (with the bearer token if present) and unwrap the envelope. */
-async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
+async function request<T>(path: string, init: RequestInit = {}, retried = false): Promise<T> {
   const headers = new Headers(init.headers);
-  if (authToken) headers.set('Authorization', `Bearer ${authToken}`);
+  const sent = authToken;
+  if (sent) headers.set('Authorization', `Bearer ${sent}`);
   const res = await fetch(`${BASE}${path}`, { ...init, headers });
+  if (res.status === 401 && sent) {
+    // Another tab may have signed in again (e.g. after a password change): use its token once.
+    const stored = localStorage.getItem(TOKEN_KEY);
+    if (!retried && stored && stored !== sent) {
+      authToken = stored;
+      return request<T>(path, init, true);
+    }
+    // Otherwise this session is over: back to the sign-in screen instead of failing every save.
+    if (authToken === sent) {
+      setToken(null);
+      signedOutHandler?.();
+    }
+  }
   let body: ApiResponse<T>;
   try {
     body = (await res.json()) as ApiResponse<T>;

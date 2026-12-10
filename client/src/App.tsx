@@ -1,11 +1,11 @@
 import { useEffect, useState } from 'react';
 import type { Course } from '@audioworld/shared';
-import { coursePath, isValidSlug, isValidUsername } from '@audioworld/shared';
+import { coursePath, isValidSlug, isValidUsername, isWellFormedSlug } from '@audioworld/shared';
 import { CoursePicker } from './screens/CoursePicker';
 import { StartGate } from './screens/StartGate';
 import { Experience } from './screens/Experience';
 import { Scout } from './screens/Scout';
-import { getAuthor, getCourseByPath, getCourseBySlug } from './api';
+import { ApiError, getAuthor, getCourseByPath, getCourseBySlug } from './api';
 import { Terms } from './screens/Terms';
 import type { ExperienceEngine } from './services/experience';
 
@@ -29,7 +29,8 @@ type Address = { username: string; slug: string } | { username: null; slug: stri
 
 function pathAddress(): Address | null {
   const parts = window.location.pathname.split('/').filter(Boolean).map((p) => p.toLowerCase());
-  if (parts.length === 2 && isValidUsername(parts[0]!) && isValidSlug(parts[1]!)) {
+  // The walk part may be a word reserved later (only the first segment must avoid those).
+  if (parts.length === 2 && isValidUsername(parts[0]!) && isWellFormedSlug(parts[1]!)) {
     return { username: parts[0]!, slug: parts[1]! };
   }
   if (parts.length === 1 && isValidSlug(parts[0]!)) return { username: null, slug: parts[0]! };
@@ -71,8 +72,9 @@ export default function App() {
     // `/<x>` is an old walk address, else an author's page.
     const lookup: Promise<Course | { author: string }> = resolving.username
       ? getCourseByPath(resolving.username, resolving.slug)
-      : getCourseBySlug(resolving.slug).catch(async () => {
-          if (!isValidUsername(resolving.slug)) throw new Error('no such address');
+      : getCourseBySlug(resolving.slug).catch(async (e: unknown) => {
+          // Only "no such walk" falls through to an author page — not a lost connection.
+          if (!(e instanceof ApiError && e.status === 404) || !isValidUsername(resolving.slug)) throw e;
           const profile = await getAuthor(resolving.slug);
           return { author: profile.username };
         });
@@ -86,10 +88,18 @@ export default function App() {
         showAddress(found);
         setPhase({ name: 'gate', courseId: found.id, course: found });
       })
-      .catch(() => {
+      .catch((e: unknown) => {
         if (!live) return;
-        showAddress(null);
-        setPhase({ name: 'picker', notice: `There is no walk at ${showsAt(resolving)} — pick one below.` });
+        if (e instanceof ApiError && e.status === 404) {
+          showAddress(null);
+          setPhase({ name: 'picker', notice: `There is no walk at ${showsAt(resolving)} — pick one below.` });
+          return;
+        }
+        // Weak signal at a trailhead: keep the address (so reloading tries again), say why.
+        setPhase({
+          name: 'picker',
+          notice: `Couldn’t open ${showsAt(resolving)} — check your connection and reload the page.`,
+        });
       });
     return () => {
       live = false;

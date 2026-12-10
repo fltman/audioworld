@@ -24,9 +24,9 @@ async function get<T>(path: string): Promise<T> {
   // The admin login first: it's the one that can manage walks (a scout login may be a basic account).
   const token = localStorage.getItem(ADMIN_TOKEN_KEY) ?? scoutToken;
   const res = await fetch(`${API_URL}${path}`, token ? { headers: { Authorization: `Bearer ${token}` } } : undefined);
-  const json = (await res.json()) as ApiResponse<T>;
+  const json = (await res.json().catch(() => ({ success: false }))) as ApiResponse<T>;
   if (!json.success || json.data === undefined) {
-    throw new Error(json.error || `Request failed (${res.status}): ${path}`);
+    throw new ApiError(json.error || `Request failed (${res.status}): ${path}`, res.status);
   }
   return json.data;
 }

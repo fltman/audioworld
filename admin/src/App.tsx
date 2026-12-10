@@ -18,7 +18,7 @@ import type {
   User,
 } from '@audioworld/shared';
 import { anchorOf, coursePath, flightCheck } from '@audioworld/shared';
-import { absoluteAudioUrl, api, getToken, setToken, wikipediaExtract } from './api';
+import { onSignedOut, absoluteAudioUrl, api, getToken, setToken, wikipediaExtract } from './api';
 import { freshDraft, pointToDraft, draftToInput, type DraftState } from './draft';
 import { isPathType } from './pointTypes';
 import NewCourseForm from './components/NewCourseForm';
@@ -185,6 +185,15 @@ export default function App() {
       if (token === loadReqRef.current) setFitToken((t) => t + 1);
     }
   };
+
+  // The server dropped our session (password changed in another tab, account suspended).
+  useEffect(() => {
+    onSignedOut(() => {
+      setUser(null);
+      setAuthNotice('You were signed out — please sign in again.');
+    });
+    return () => onSignedOut(null);
+  }, []);
 
   // Validate any stored token on load.
   useEffect(() => {
@@ -529,6 +538,29 @@ export default function App() {
       alive = false;
     };
   }, [showAnalytics, courseId]);
+
+  /** After moderation in the Users tab (unpublish, deleted account): reload the walk list and
+   *  move off the open walk if it is gone. */
+  const refreshCourses = async () => {
+    try {
+      const cs = await api.listCourses();
+      setCourses(cs);
+      if (courseId && !cs.some((c) => c.id === courseId)) {
+        setDraft(null);
+        const next = cs[0]?.id ?? null;
+        setCourseId(next);
+        setPoints([]);
+        if (next) {
+          localStorage.setItem(LS_KEY, next);
+          void loadPoints(next);
+        } else {
+          localStorage.removeItem(LS_KEY);
+        }
+      }
+    } catch {
+      /* the list just stays as it was */
+    }
+  };
 
   const deleteCourse = async (id: string) => {
     try {
@@ -1028,7 +1060,7 @@ export default function App() {
         </div>
       </header>
 
-      <VerifyBanner user={user} notice={authNotice} onDismissNotice={() => setAuthNotice(null)} />
+      <VerifyBanner user={user} notice={authNotice} onDismissNotice={() => setAuthNotice(null)} onUser={setUser} />
 
       {error && (
         <div className="banner">
@@ -1046,7 +1078,7 @@ export default function App() {
           </div>
         ) : workTab === 'users' && user.role === 'admin' ? (
           <div className={`workspace-panel${helpOpen ? ' is-hidden' : ''}`}>
-            <UsersPanel me={user} />
+            <UsersPanel me={user} onCoursesChanged={() => void refreshCourses()} />
           </div>
         ) : workTab === 'sounds' ? (
           <div className={`workspace-panel${helpOpen ? ' is-hidden' : ''}`}>

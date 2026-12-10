@@ -2,7 +2,7 @@ import { existsSync, mkdirSync, readdirSync } from 'node:fs';
 import express from 'express';
 import cors from 'cors';
 import { CORS_ORIGIN, PORT, UPLOAD_DIR } from './env';
-import { applySchema } from './db/pool';
+import { applySchema, pool } from './db/pool';
 import * as Uploads from './models/upload';
 import * as Courses from './models/course';
 import * as Users from './models/user';
@@ -31,11 +31,12 @@ async function main(): Promise<void> {
   // Accounts from before usernames get one from their email (they can change it).
   const verified = await Users.verifyExistingAccounts();
   if (verified) console.log(`Marked ${verified} existing account(s) as email-verified`);
-  const named = await Users.ensureUsernames();
-  if (named) console.log(`Gave ${named} account(s) a username`);
   // The switch to `<username>/<slug>` addresses: keep old links working (runs once).
   const { frozen, adopted } = await Courses.freezeLegacySlugs();
   if (frozen || adopted) console.log(`Kept ${frozen} old course address(es); gave ${adopted} ownerless course(s) to the admin`);
+  // After freezing, so a derived username can't shadow an old one-segment address.
+  const named = await Users.ensureUsernames();
+  if (named) console.log(`Gave ${named} account(s) a username`);
   // Files from before uploads had owners: hand each to the one author who uses it.
   const owned = await Uploads.backfillOwners(readdirSync(UPLOAD_DIR).filter((f) => !f.startsWith('.')));
   if (owned) console.log(`Gave ${owned} older file(s) an owner`);
@@ -105,12 +106,32 @@ async function main(): Promise<void> {
 
   app.use(errorHandler);
 
-  app.listen(PORT, () => {
+  const server = app.listen(PORT, () => {
     console.log(`AudioWorld server listening on http://localhost:${PORT}`);
     console.log(`  Health:  http://localhost:${PORT}/api/health`);
     console.log(`  API:     http://localhost:${PORT}/api/courses`);
     console.log(`  Uploads: http://localhost:${PORT}/uploads/`);
   });
+
+  // Graceful stop (systemd restart sends SIGTERM): stop taking new connections, let requests
+  // in flight — an AI generation, an assistant turn, an upload — finish for a while, then exit 0.
+  let stopping = false;
+  const stop = (signal: string) => {
+    if (stopping) return;
+    stopping = true;
+    console.log(`${signal}: finishing requests in flight, then stopping`);
+    server.close(() => {
+      void pool.end().finally(() => process.exit(0));
+    });
+    server.closeIdleConnections();
+    setTimeout(() => {
+      console.warn('Requests still running after 25 s — stopping anyway');
+      server.closeAllConnections();
+      process.exit(0);
+    }, 25_000).unref();
+  };
+  process.on('SIGTERM', () => stop('SIGTERM'));
+  process.on('SIGINT', () => stop('SIGINT'));
 }
 
 main().catch((err) => {

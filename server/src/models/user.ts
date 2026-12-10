@@ -1,5 +1,5 @@
 import type { Role, User } from '@audioworld/shared';
-import { usernameFromEmail } from '@audioworld/shared';
+import { isValidUsername, usernameFromEmail } from '@audioworld/shared';
 import { pool } from '../db/pool';
 
 export interface UserRow {
@@ -103,19 +103,31 @@ export async function createUser(
 }
 
 export async function usernameInUse(username: string, exceptId: string | null = null): Promise<boolean> {
-  const { rows } = await pool.query('SELECT 1 FROM users WHERE username = $1 AND id IS DISTINCT FROM $2', [
-    username,
-    exceptId,
-  ]);
+  // Taken by someone, or given up by someone else (renamed/deleted): old links stay theirs.
+  const { rows } = await pool.query(
+    `SELECT 1 FROM users WHERE username = $1 AND id IS DISTINCT FROM $2
+     UNION ALL
+     SELECT 1 FROM retired_usernames WHERE username = $1 AND (user_id IS NULL OR user_id IS DISTINCT FROM $2)`,
+    [username, exceptId]
+  );
   return rows.length > 0;
 }
 
 export async function setUsername(id: string, username: string): Promise<User | null> {
   try {
-    const { rows } = await pool.query<UserRow>('UPDATE users SET username = $1 WHERE id = $2 RETURNING *', [
-      username,
-      id,
-    ]);
+    // Keep the old name reserved for this account (its shared links must not pass to someone
+    // else); taking a name back un-retires it.
+    const { rows } = await pool.query<UserRow>(
+      `WITH old AS (SELECT username FROM users WHERE id = $2),
+            keep AS (
+              INSERT INTO retired_usernames (username, user_id)
+              SELECT username, $2 FROM old WHERE username IS NOT NULL AND username <> $1
+              ON CONFLICT (username) DO NOTHING
+            ),
+            back AS (DELETE FROM retired_usernames WHERE username = $1 AND user_id = $2)
+       UPDATE users SET username = $1 WHERE id = $2 RETURNING *`,
+      [username, id]
+    );
     return rows[0] ? toUser(rows[0]) : null;
   } catch (e) {
     if (isUsernameClash(e)) throw usernameTaken();
@@ -154,8 +166,10 @@ export async function ensureUsernames(): Promise<number> {
   for (const r of rows) {
     const base = usernameFromEmail(r.email);
     for (let n = 1; ; n++) {
-      const candidate = n === 1 ? base : `${base.slice(0, 26)}-${n}`;
-      if (await usernameInUse(candidate)) continue;
+      const candidate = n === 1 ? base : `${base.slice(0, 26).replace(/-+$/, '')}-${n}`;
+      if (!isValidUsername(candidate) || (await usernameInUse(candidate)) || (await clashesWithLegacySlug(candidate))) {
+        continue;
+      }
       await pool.query('UPDATE users SET username = $1 WHERE id = $2', [candidate, r.id]);
       break;
     }
@@ -202,7 +216,8 @@ export async function upsertUser(
 ): Promise<User> {
   const { rows } = await pool.query<UserRow>(
     `INSERT INTO users (email, password_hash, role) VALUES ($1, $2, $3)
-     ON CONFLICT (email) DO UPDATE SET password_hash = EXCLUDED.password_hash, role = EXCLUDED.role
+     ON CONFLICT (email) DO UPDATE SET password_hash = EXCLUDED.password_hash, role = EXCLUDED.role,
+       password_changed_at = now(), disabled_at = NULL
      RETURNING *`,
     [email.trim().toLowerCase(), passwordHash, role]
   );

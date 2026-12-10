@@ -212,3 +212,16 @@ CREATE TABLE IF NOT EXISTS reports (
   resolved_by  uuid REFERENCES users(id) ON DELETE SET NULL
 );
 CREATE INDEX IF NOT EXISTS reports_open_idx ON reports(created_at DESC) WHERE resolved_at IS NULL;
+
+-- Usernames given up (renamed or deleted account) and old walk addresses of deleted walks:
+-- never handed to someone else, so printed links and QR codes can't be taken over.
+-- user_id = who may take it back (NULL once the account is gone: retired for good).
+CREATE TABLE IF NOT EXISTS retired_usernames (
+  username    text PRIMARY KEY,
+  user_id     uuid REFERENCES users(id) ON DELETE SET NULL,
+  retired_at  timestamptz NOT NULL DEFAULT now()
+);
+
+-- Set when an admin unpublishes someone else's walk (moderation): its author can't simply
+-- publish it again; an admin publishing it clears the lock.
+ALTER TABLE courses ADD COLUMN IF NOT EXISTS moderated_at timestamptz;

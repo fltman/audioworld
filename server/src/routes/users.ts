@@ -28,8 +28,12 @@ usersRouter.patch(
     if (role !== 'basic' && role !== 'superuser' && role !== 'admin') {
       throw new ValidationError('role must be "basic", "superuser" or "admin"');
     }
+    if (role !== 'admin' && (await isLastAdmin(req.params.id))) {
+      throw new ValidationError('That is the only admin — make someone else admin first.');
+    }
     const user = await Users.setRole(req.params.id, role as Role);
     forgetUser(req.params.id);
+    forgetKeys(req.params.id);
     if (!user) {
       res.status(404).json({ success: false, error: 'User not found' });
       return;

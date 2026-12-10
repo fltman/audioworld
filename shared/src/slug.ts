@@ -14,6 +14,15 @@ export const RESERVED_SLUGS: ReadonlySet<string> = new Set([
 /** A short address is lowercase a–z/0–9 words joined by single hyphens. */
 const SLUG_RE = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 
+/**
+ * Whether `s` has the shape of a short address, reserved words allowed. For looking up the
+ * walk part of `/<username>/<slug>`: reserved words only matter as a first path segment, and
+ * walks saved before a word was reserved must stay reachable.
+ */
+export function isWellFormedSlug(s: string): boolean {
+  return s.length >= 2 && s.length <= MAX_SLUG_LENGTH && SLUG_RE.test(s);
+}
+
 /** Whether `s` is a usable short address (well-formed, not too long, not reserved). */
 export function isValidSlug(s: string): boolean {
   return s.length >= 2 && s.length <= MAX_SLUG_LENGTH && SLUG_RE.test(s) && !RESERVED_SLUGS.has(s);

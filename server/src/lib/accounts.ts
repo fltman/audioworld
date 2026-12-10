@@ -20,6 +20,15 @@ export async function deleteAccount(userId: string): Promise<{ courses: number; 
     await client.query('BEGIN');
     const { rows } = await client.query<{ filename: string }>('SELECT filename FROM uploads WHERE owner_id = $1', [userId]);
     files = rows.map((r) => r.filename);
+    // The username and any old `/<slug>` addresses stay retired, so nobody can take over links
+    // and QR codes that pointed here.
+    await client.query(
+      `INSERT INTO retired_usernames (username)
+       SELECT username FROM users WHERE id = $1 AND username IS NOT NULL
+       UNION SELECT legacy_slug FROM courses WHERE owner_id = $1 AND legacy_slug IS NOT NULL
+       ON CONFLICT (username) DO UPDATE SET user_id = NULL`,
+      [userId]
+    );
     courses = (await client.query('DELETE FROM courses WHERE owner_id = $1', [userId])).rowCount ?? 0;
     await client.query('DELETE FROM characters WHERE owner_id = $1', [userId]);
     await client.query('DELETE FROM scouts WHERE owner_id = $1', [userId]);

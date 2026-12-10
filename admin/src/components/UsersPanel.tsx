@@ -31,7 +31,7 @@ function joined(iso: string): string {
   return iso.slice(0, 10);
 }
 
-export default function UsersPanel({ me }: { me: User }) {
+export default function UsersPanel({ me, onCoursesChanged }: { me: User; onCoursesChanged?: () => void }) {
   const [users, setUsers] = useState<User[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
@@ -55,13 +55,15 @@ export default function UsersPanel({ me }: { me: User }) {
     }
   };
 
-  const updateUser = async (id: string, patch: Parameters<typeof api.updateUser>[1]) => {
+  const updateUser = async (id: string, patch: Parameters<typeof api.updateUser>[1]): Promise<boolean> => {
     setError(null);
     try {
       const updated = await api.updateUser(id, patch);
       setUsers((prev) => prev.map((u) => (u.id === updated.id ? updated : u)));
+      return true;
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
+      return false;
     }
   };
 
@@ -70,6 +72,7 @@ export default function UsersPanel({ me }: { me: User }) {
     try {
       await api.deleteUser(id);
       setUsers((prev) => prev.filter((u) => u.id !== id));
+      onCoursesChanged?.();
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
     }
@@ -167,9 +170,17 @@ export default function UsersPanel({ me }: { me: User }) {
                           placeholder="default"
                           defaultValue={u.storageQuotaMb ?? ''}
                           onBlur={(e) => {
-                            const v = e.currentTarget.value.trim();
+                            const input = e.currentTarget;
+                            const current = u.storageQuotaMb ?? null;
+                            const restore = () => {
+                              input.value = current == null ? '' : String(current);
+                            };
+                            // A half-typed or invalid number reads as '' — don't treat it as "default".
+                            if (input.validity.badInput) return restore();
+                            const v = input.value.trim();
                             const next = v === '' ? null : Number(v);
-                            if (next !== (u.storageQuotaMb ?? null)) void updateUser(u.id, { storageQuotaMb: next });
+                            if (next !== null && (!Number.isInteger(next) || next < 1)) return restore();
+                            if (next !== current) void updateUser(u.id, { storageQuotaMb: next }).then((ok) => ok || restore());
                           }}
                         />
                         MB
@@ -224,7 +235,7 @@ export default function UsersPanel({ me }: { me: User }) {
         users · <b>basic</b> has no access yet. Suspending hides an author&apos;s walks from listeners.
       </p>
 
-      <ReportsSection />
+      <ReportsSection onCoursesChanged={onCoursesChanged} />
       <InvitesSection />
     </section>
   );
@@ -239,7 +250,7 @@ const REASON_LABEL: Record<CourseReport['reason'], string> = {
 };
 
 /** Listener reports about published walks: open them, unpublish, mark handled. */
-function ReportsSection() {
+function ReportsSection({ onCoursesChanged }: { onCoursesChanged?: () => void }) {
   const [reports, setReports] = useState<CourseReport[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const load = () =>
@@ -291,7 +302,15 @@ function ReportsSection() {
                   </a>
                 )}
                 {r.courseId && r.coursePublished && (
-                  <ConfirmButton confirmLabel="Yes, unpublish" onConfirm={() => void act(() => api.unpublishCourse(r.courseId!))}>
+                  <ConfirmButton
+                    confirmLabel="Yes, unpublish"
+                    onConfirm={() =>
+                      void act(async () => {
+                        await api.unpublishCourse(r.courseId!);
+                        onCoursesChanged?.();
+                      })
+                    }
+                  >
                     Unpublish
                   </ConfirmButton>
                 )}

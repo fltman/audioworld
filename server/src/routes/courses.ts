@@ -15,7 +15,7 @@ import type {
   PublishedSnapshot,
   ReverbCharacter,
 } from '@audioworld/shared';
-import { coursePath, flightCheck, isValidSlug, isValidUsername, MAX_SLUG_LENGTH } from '@audioworld/shared';
+import { coursePath, flightCheck, isValidSlug, isValidUsername, isWellFormedSlug, MAX_SLUG_LENGTH } from '@audioworld/shared';
 import * as Courses from '../models/course';
 import * as Points from '../models/point';
 import * as Uploads from '../models/upload';
@@ -365,7 +365,7 @@ coursesRouter.get(
   asyncHandler(async (req: AuthedRequest, res) => {
     const username = req.params.username.toLowerCase();
     const slug = req.params.slug.toLowerCase();
-    const found = isValidUsername(username) && isValidSlug(slug) ? await Courses.getByPath(username, slug) : null;
+    const found = isValidUsername(username) && isWellFormedSlug(slug) ? await Courses.getByPath(username, slug) : null;
     const data = found && visibleTo(req.user, found);
     if (!data) return void notFound(res);
     res.json({ success: true, data });
@@ -428,8 +428,11 @@ coursesRouter.post(
   '/:id/unpublish',
   requireRole('superuser', 'admin'),
   asyncHandler(async (req: AuthedRequest, res) => {
-    if (!(await loadManageable(req, res))) return;
-    const data = await Courses.unpublish(req.params.id);
+    const course = await loadManageable(req, res);
+    if (!course) return;
+    // An admin taking down someone else's walk is moderation: lock it against re-publishing.
+    const moderated = req.user!.role === 'admin' && course.ownerId !== req.user!.id;
+    const data = await Courses.unpublish(req.params.id, moderated);
     if (!data) return void notFound(res);
     res.json({ success: true, data });
   })
@@ -489,7 +492,14 @@ coursesRouter.post(
     if (req.user!.role !== 'admin' && !(await Users.findById(req.user!.id))?.emailVerified) {
       res.status(403).json({
         success: false,
-        error: 'Confirm your email address before publishing — see the link we sent you (Account → resend).',
+        error: 'Confirm your email address before publishing — use the link we emailed you, or “Send it again” in the bar at the top.',
+      });
+      return;
+    }
+    if (req.user!.role !== 'admin' && (await Courses.isModerated(course.id))) {
+      res.status(403).json({
+        success: false,
+        error: 'An admin took this walk offline after a report. Contact audioworld@bjarby.com to have it reviewed.',
       });
       return;
     }
@@ -544,9 +554,10 @@ coursesRouter.post(
       res.status(429).json({ success: false, error: 'Too many requests' });
       return;
     }
-    // Only published walks are walked by the public; drafts take no reports.
-    const course = await Courses.getCourse(req.params.id);
-    if (!course?.publishedAt) return void notFound(res);
+    // Only published walks are walked by the public; drafts (and suspended authors' walks,
+    // whose snapshot is withheld) take no reports.
+    const found = await Courses.getWithSnapshot(req.params.id);
+    if (!found?.snapshot) return void notFound(res);
     await Courses.mergeAnalytics(req.params.id, parseAnalyticsReport(req.body));
     res.json({ success: true, data: { ok: true } });
   })
@@ -612,7 +623,7 @@ coursesRouter.post(
     // half-imported course and orphaned asset files behind. (Points cascade from the course.)
     let courseId: string | null = null;
     // The bundle's files count against the importer's storage cap (refused up front).
-    await assertRoom(
+    const releaseRoom = await assertRoom(
       req.user!,
       bundle.assets.reduce((n, a) => n + Math.floor((a.data.length * 3) / 4), 0)
     );
@@ -658,6 +669,8 @@ coursesRouter.post(
         }
       }
       throw err;
+    } finally {
+      releaseRoom();
     }
   })
 );

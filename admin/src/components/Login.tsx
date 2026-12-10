@@ -55,6 +55,7 @@ export default function Login({ onAuthed, notice }: { onAuthed: (user: User) => 
             ? await api.resetPassword(resetToken ?? '', password)
             : await api.register({ email, password, username, inviteCode, acceptTerms });
       if (mode === 'reset') dropParam('reset');
+      if (mode === 'register') dropParam('invite');
       setToken(res.token);
       onAuthed(res.user);
     } catch (err) {

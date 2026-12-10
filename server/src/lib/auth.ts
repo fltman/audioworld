@@ -67,13 +67,18 @@ interface CachedUser {
 const userCache = new Map<string, { user: CachedUser | null; at: number }>();
 
 /** Drop a user from the role cache (after a role change). */
+/** Bumped by forgetUser: a lookup that began before a change must not cache what it read. */
+const userGeneration = new Map<string, number>();
+
 export function forgetUser(id: string): void {
   userCache.delete(id);
+  userGeneration.set(id, (userGeneration.get(id) ?? 0) + 1);
 }
 
 async function currentUser(id: string): Promise<CachedUser | null> {
   const hit = userCache.get(id);
   if (hit && Date.now() - hit.at < USER_TTL_MS) return hit.user;
+  const generation = userGeneration.get(id) ?? 0;
   const { rows } = await pool.query<{
     id: string;
     email: string;
@@ -91,7 +96,7 @@ async function currentUser(id: string): Promise<CachedUser | null> {
         }
       : null;
   if (userCache.size > 5000) userCache.clear();
-  userCache.set(id, { user, at: Date.now() });
+  if ((userGeneration.get(id) ?? 0) === generation) userCache.set(id, { user, at: Date.now() });
   return user;
 }
 
